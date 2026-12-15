@@ -202,27 +202,12 @@ args = [
 
 [tasks.test-rpi4]
 dependencies = [ "image-rpi4" ]
-script = '''
-# The kernel runs indefinitely. Only a timeout is a normal exit.
-status=0
-output=$(timeout 5s qemu-system-aarch64 -machine raspi4b -kernel "${AARCH64_KERNEL_IMAGE}" -display none -serial stdio) || status=$?
-printf '%s\n' "$output"
-[ "$status" -eq 124 ] || exit 1
-printf '%s\n' "$output" | tr -d '\r' | awk '
-    /^Exception level: EL1$/ { el1 = 1 }
-    /^MMU and caches enabled, page permissions verified$/ { mmu = 1 }
-    /^Timer tick:/ {
-        ticks++
-        if (!el1 || !mmu || $0 != "Timer tick: " ticks) failed = 1
-    }
-    /Panic|Exception vector/ { failed = 1 }
-    END { exit (failed || ticks < 3) }
-'
-'''
+command = "sh"
+args = [ "os/kernel_aarch64/tests/boot.sh", "${AARCH64_KERNEL_IMAGE}" ]
 
 [tasks.compile-rpi4]
 command = "cargo"
-args = [ "build", "-p", "kernel_aarch64", "-Z", "build-std=core", "-Z", "build-std-features=compiler-builtins-mem", "--target", "${AARCH64_TARGET}", "--profile", "${AARCH64_CARGO_PROFILE}" ]
+args = [ "build", "-p", "kernel_aarch64", "-Z", "build-std=core,alloc", "-Z", "build-std-features=compiler-builtins-mem", "--target", "${AARCH64_TARGET}", "--profile", "${AARCH64_CARGO_PROFILE}" ]
 
 # kernel8.img is the raw binary that the Raspberry Pi firmware loads from the boot partition
 [tasks.image-rpi4]

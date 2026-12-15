@@ -9,3 +9,8 @@ name = "kernel_aarch64"
 path = "src/main.rs"
 test = false
 bench = false
+
+[dependencies]
+fdt = "0.1.5"
+linked_list_allocator = "0.10.6"
+spin = "0.12"

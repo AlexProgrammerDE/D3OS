@@ -3,9 +3,13 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 mod bcm2711;
 mod boot;
 mod exceptions;
+mod frames;
+mod memory;
 mod mmu;
 mod timer;
 
@@ -13,17 +17,22 @@ use bcm2711::Uart;
 use core::fmt::Write;
 use core::panic::PanicInfo;
 
-/// Called by the boot code on core 0, with the address of the device tree from the firmware.
+/// Called by the boot code on core 0, with the firmware boot data in x0.
 #[unsafe(no_mangle)]
-extern "C" fn kernel_main(device_tree: usize) -> ! {
+extern "C" fn kernel_main(boot_data: usize) -> ! {
     let mut uart = Uart::init();
     let _ = writeln!(uart, "D3OS aarch64: booted on Raspberry Pi 4");
     let _ = writeln!(uart, "Exception level: EL{}", current_el());
-    let _ = writeln!(uart, "Device tree at: {device_tree:#x}");
+    let map = unsafe { memory::MemoryMap::read(boot_data) };
+    let _ = writeln!(uart, "RAM ({}): {} MiB", map.source, map.ram_bytes >> 20);
 
     // Only core 0 runs here, with interrupts masked and translation off.
-    unsafe { mmu::enable() };
+    unsafe { mmu::enable(&map) };
     let _ = writeln!(uart, "MMU and caches enabled, page permissions verified");
+
+    let heap = unsafe { frames::init(&map) };
+    frames::verify();
+    let _ = writeln!(uart, "Kernel heap at {heap:#x}");
 
     timer::start();
     let mut last_tick = 0;

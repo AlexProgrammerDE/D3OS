@@ -69,7 +69,9 @@ cargo make --no-workspace qemu-rpi4
 
 The kernel enables the memory management unit (MMU) and both instruction and data caches. It maps kernel memory and device registers at their physical addresses. Code and constants are read-only. A guard page below the stack blocks access.
 
-Install GNU `timeout` to run the QEMU test. The test checks EL1, the MMU, cache settings, page permissions, and at least three consecutive timer interrupts.
+The kernel reads the RAM layout from the firmware device tree or from QEMU boot tags (ATAGs). It uses only complete, unreserved 2 MiB blocks in the first GiB of RAM. The page allocator supplies 4 KiB pages and reserves 1 MiB for the kernel heap.
+
+Install GNU `timeout` and the device tree compiler (`dtc`) to run the QEMU test. It boots both ways and checks EL1, the MMU, cache settings, page permissions, memory reservations, allocation, and timer interrupts.
 ```bash
 cargo make --no-workspace test-rpi4
 ```

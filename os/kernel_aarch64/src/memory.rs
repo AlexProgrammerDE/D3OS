@@ -1,0 +1,109 @@
+//! Discover RAM before enabling translation. Only map whole, unreserved
+//! 2 MiB blocks covered by the first GiB of the boot page tables.
+
+use fdt::Fdt;
+
+pub const PAGE: usize = 4096;
+pub const BLOCK: usize = 512 * PAGE;
+pub const BLOCKS: usize = 512;
+
+pub struct MemoryMap {
+    pub source: &'static str,
+    pub ram_bytes: usize,
+    usable: [bool; BLOCKS],
+}
+
+impl MemoryMap {
+    /// # Safety
+    /// The firmware must supply a readable FDT or a terminated ATAG list
+    /// at this physical address. Call before enabling the MMU.
+    pub unsafe fn read(addr: usize) -> Self {
+        assert!(addr != 0 && addr.is_multiple_of(4), "Missing or misaligned boot data");
+        let mut map = Self {
+            source: "ATAG",
+            ram_bytes: 0,
+            usable: [false; BLOCKS],
+        };
+        let ptr = addr as *const u32;
+        if unsafe { ptr.read() } == 0xd00dfeed_u32.to_be() {
+            let size = u32::from_be(unsafe { ptr.add(1).read() }) as usize;
+            assert!((40..=BLOCK).contains(&size), "Invalid device tree size");
+            let bytes = unsafe { core::slice::from_raw_parts(addr as *const u8, size) };
+            map.source = "FDT";
+            map.read_fdt(Fdt::new(bytes).expect("Invalid device tree"));
+            map.reserve(addr, size);
+        } else {
+            // QEMU supplies ATAG_CORE, ATAG_MEM and ATAG_NONE without -dtb.
+            assert_eq!(unsafe { ptr.add(1).read() }, 0x5441_0001, "Unknown boot data");
+            let mut offset = 0;
+            loop {
+                assert!(offset + 2 <= PAGE / 4, "Unterminated ATAG list");
+                let tag = unsafe { ptr.add(offset) };
+                let words = unsafe { tag.read() } as usize;
+                let kind = unsafe { tag.add(1).read() };
+                if kind == 0 {
+                    break;
+                }
+                assert!(words >= 2 && offset + words <= PAGE / 4, "Invalid ATAG length");
+                if kind == 0x5441_0002 {
+                    assert_eq!(words, 4);
+                    map.add_ram(unsafe { tag.add(3).read() } as usize, unsafe { tag.add(2).read() } as usize);
+                }
+                offset += words;
+            }
+            map.reserve(addr, (offset + 2) * 4);
+        }
+        // The linker keeps the image, tables and boot stack in block zero.
+        map.usable[0] = false;
+        assert!(map.blocks().next().is_some(), "No usable low RAM");
+        map
+    }
+
+    fn read_fdt(&mut self, tree: Fdt<'_>) {
+        let root = tree.find_node("/").expect("Missing root");
+        for node in root.children() {
+            if node.name.split('@').next() == Some("memory") && node.property("status").and_then(|p| p.as_str()) != Some("disabled") {
+                for region in node.reg().expect("Missing memory reg") {
+                    self.add_ram(region.starting_address as usize, region.size.expect("Missing memory size"));
+                }
+            }
+        }
+        for region in tree.memory_reservations() {
+            self.reserve(region.address() as usize, region.size());
+        }
+        if let Some(reserved) = root.children().find(|node| node.name == "reserved-memory") {
+            for node in reserved.children() {
+                for region in node.reg().into_iter().flatten() {
+                    self.reserve(region.starting_address as usize, region.size.expect("Missing reservation size"));
+                }
+            }
+        }
+        if let Some(chosen) = root.children().find(|node| node.name == "chosen")
+            && let Some(start) = chosen.property("linux,initrd-start").and_then(|p| p.as_usize())
+        {
+            let end = chosen.property("linux,initrd-end").and_then(|p| p.as_usize()).expect("Missing initrd end");
+            self.reserve(start, end.checked_sub(start).expect("Invalid initrd range"));
+        }
+    }
+
+    fn add_ram(&mut self, start: usize, size: usize) {
+        self.ram_bytes = self.ram_bytes.checked_add(size).expect("Invalid RAM size");
+        let end = start.checked_add(size).expect("Invalid RAM range");
+        let first = start.div_ceil(BLOCK).min(BLOCKS);
+        let last = (end / BLOCK).min(BLOCKS);
+        if first < last {
+            self.usable[first..last].fill(true);
+        }
+    }
+
+    fn reserve(&mut self, start: usize, size: usize) {
+        let end = start.checked_add(size).expect("Invalid reservation");
+        if size != 0 {
+            self.usable[(start / BLOCK).min(BLOCKS)..end.div_ceil(BLOCK).min(BLOCKS)].fill(false);
+        }
+    }
+
+    pub fn blocks(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..BLOCKS).filter(|&i| self.usable[i])
+    }
+}

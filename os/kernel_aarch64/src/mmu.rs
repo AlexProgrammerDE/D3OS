@@ -1,10 +1,9 @@
 //! EL1 identity map for the boot kernel and the Raspberry Pi 4 peripherals.
 
 use crate::bcm2711::{GPIO_BASE, UART0_BASE, gic};
+use crate::memory::{BLOCK, MemoryMap, PAGE};
 use core::arch::asm;
 
-const PAGE: usize = 4096;
-const BLOCK: usize = 512 * PAGE;
 const TABLE_OR_PAGE: u64 = 0b11;
 const BLOCK_ENTRY: u64 = 0b01;
 const READ_ONLY: u64 = 1 << 7;
@@ -34,7 +33,7 @@ unsafe extern "C" {
 
 /// # Safety
 /// Call once on the boot core with the MMU, caches and interrupts off.
-pub unsafe fn enable() {
+pub unsafe fn enable(map: &MemoryMap) {
     let text = &raw const __text_start as usize;
     let rodata = &raw const __rodata_start as usize;
     let data = &raw const __data_start as usize;
@@ -59,6 +58,10 @@ pub unsafe fn enable() {
                 PXN
             };
             KERNEL.0[addr / PAGE] = addr as u64 | TABLE_OR_PAGE | ACCESSED | INNER_SHAREABLE | UXN | permissions;
+        }
+
+        for block in map.blocks() {
+            LOW.0[block] = (block * BLOCK) as u64 | BLOCK_ENTRY | ACCESSED | INNER_SHAREABLE | PXN | UXN;
         }
 
         for addr in [GPIO_BASE, UART0_BASE, gic::DISTRIBUTOR, gic::CPU] {

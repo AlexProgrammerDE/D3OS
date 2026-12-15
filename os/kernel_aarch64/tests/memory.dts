@@ -1,0 +1,24 @@
+/dts-v1/;
+
+/memreserve/ 0x00400000 0x1000;
+
+/ {
+    #address-cells = <2>;
+    #size-cells = <1>;
+
+    memory@0 {
+        device_type = "memory";
+        reg = <0 0 0x3c000000>;
+    };
+
+    reserved-memory {
+        #address-cells = <2>;
+        #size-cells = <1>;
+        ranges;
+
+        firmware@200000 {
+            reg = <0 0x200000 0x1000>;
+            no-map;
+        };
+    };
+};
