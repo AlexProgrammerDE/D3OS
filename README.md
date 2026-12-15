@@ -67,7 +67,9 @@ To build it and run it in QEMU, install `qemu-system-aarch64` (on Debian/Ubuntu:
 cargo make --no-workspace qemu-rpi4
 ```
 
-To test the switch to EL1 and at least three consecutive timer interrupts, run the QEMU test with GNU `timeout` installed.
+The kernel enables the memory management unit (MMU) and both instruction and data caches. It maps kernel memory and device registers at their physical addresses. Code and constants are read-only. A guard page below the stack blocks access.
+
+Install GNU `timeout` to run the QEMU test. The test checks EL1, the MMU, cache settings, page permissions, and at least three consecutive timer interrupts.
 ```bash
 cargo make --no-workspace test-rpi4
 ```

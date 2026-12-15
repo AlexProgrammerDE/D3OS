@@ -4,8 +4,7 @@ use crate::bcm2711::gic;
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-// Only the IRQ handler writes this counter. Use aligned loads and stores
-// because exclusive accesses need normal memory.
+// Only the IRQ handler writes this counter.
 static TICKS: AtomicU64 = AtomicU64::new(0);
 
 pub fn ticks() -> u64 {
@@ -38,7 +37,7 @@ extern "C" fn handle_irq() {
     match ack & 0x3ff {
         gic::VIRTUAL_TIMER => {
             rearm();
-            TICKS.store(ticks() + 1, Ordering::Relaxed);
+            TICKS.fetch_add(1, Ordering::Relaxed);
         }
         1020..=1023 => return, // Special IDs do not need an end-of-interrupt write.
         id => panic!("Unexpected interrupt {id}"),

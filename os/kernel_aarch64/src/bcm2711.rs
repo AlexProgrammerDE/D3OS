@@ -1,15 +1,12 @@
 //! Minimal drivers for the BCM2711 system on chip of the Raspberry Pi 4.
-//!
-//! The MMU is still off, so every access goes to physical memory and all memory is treated as device memory.
-//! This only uses plain volatile loads and stores. Avoid exclusive accesses until the MMU maps normal memory.
 
 use core::fmt;
 use core::ptr::{read_volatile, write_volatile};
 
 /// Base address of the peripherals in the "low peripheral" address map, which the firmware uses by default.
 const PERIPHERAL_BASE: usize = 0xFE00_0000;
-const GPIO_BASE: usize = PERIPHERAL_BASE + 0x20_0000;
-const UART0_BASE: usize = PERIPHERAL_BASE + 0x20_1000;
+pub const GPIO_BASE: usize = PERIPHERAL_BASE + 0x20_0000;
+pub const UART0_BASE: usize = PERIPHERAL_BASE + 0x20_1000;
 
 unsafe fn read(addr: usize) -> u32 {
     unsafe { read_volatile(addr as *const u32) }
@@ -108,8 +105,8 @@ impl fmt::Write for Uart {
 pub mod gic {
     use super::{read, write};
 
-    const DISTRIBUTOR: usize = 0xFF84_1000;
-    const CPU: usize = 0xFF84_2000;
+    pub const DISTRIBUTOR: usize = 0xFF84_1000;
+    pub const CPU: usize = 0xFF84_2000;
     pub const VIRTUAL_TIMER: u32 = 27;
 
     pub fn init() {

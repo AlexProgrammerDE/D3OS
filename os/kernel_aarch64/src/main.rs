@@ -6,6 +6,7 @@
 mod bcm2711;
 mod boot;
 mod exceptions;
+mod mmu;
 mod timer;
 
 use bcm2711::Uart;
@@ -19,6 +20,10 @@ extern "C" fn kernel_main(device_tree: usize) -> ! {
     let _ = writeln!(uart, "D3OS aarch64: booted on Raspberry Pi 4");
     let _ = writeln!(uart, "Exception level: EL{}", current_el());
     let _ = writeln!(uart, "Device tree at: {device_tree:#x}");
+
+    // Only core 0 runs here, with interrupts masked and translation off.
+    unsafe { mmu::enable() };
+    let _ = writeln!(uart, "MMU and caches enabled, page permissions verified");
 
     timer::start();
     let mut last_tick = 0;

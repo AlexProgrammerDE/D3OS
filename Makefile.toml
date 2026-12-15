@@ -210,9 +210,10 @@ printf '%s\n' "$output"
 [ "$status" -eq 124 ] || exit 1
 printf '%s\n' "$output" | tr -d '\r' | awk '
     /^Exception level: EL1$/ { el1 = 1 }
+    /^MMU and caches enabled, page permissions verified$/ { mmu = 1 }
     /^Timer tick:/ {
         ticks++
-        if (!el1 || $0 != "Timer tick: " ticks) failed = 1
+        if (!el1 || !mmu || $0 != "Timer tick: " ticks) failed = 1
     }
     /Panic|Exception vector/ { failed = 1 }
     END { exit (failed || ticks < 3) }
