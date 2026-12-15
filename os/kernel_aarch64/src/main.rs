@@ -1,12 +1,12 @@
 //! D3OS kernel for aarch64, currently targeting the Raspberry Pi 4.
-//!
-//! This is the first step of the port: boot on the first core and print to the serial console.
 
 #![no_std]
 #![no_main]
 
 mod bcm2711;
 mod boot;
+mod exceptions;
+mod timer;
 
 use bcm2711::Uart;
 use core::fmt::Write;
@@ -20,7 +20,16 @@ extern "C" fn kernel_main(device_tree: usize) -> ! {
     let _ = writeln!(uart, "Exception level: EL{}", current_el());
     let _ = writeln!(uart, "Device tree at: {device_tree:#x}");
 
-    halt();
+    timer::start();
+    let mut last_tick = 0;
+    loop {
+        unsafe { core::arch::asm!("wfi", options(nostack)) };
+        let tick = timer::ticks();
+        if tick != last_tick {
+            let _ = writeln!(uart, "Timer tick: {tick}");
+            last_tick = tick;
+        }
+    }
 }
 
 /// Returns the exception level the CPU currently runs in (0 to 3).

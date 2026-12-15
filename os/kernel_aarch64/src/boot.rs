@@ -16,8 +16,35 @@ _start:
 1:  wfe
     b       1b
 
-    // Set up the boot stack.
-2:  adrp    x1, __boot_stack_top
+    // The firmware can enter at EL2 or directly at EL1.
+2:  msr     daifset, #0xf
+    mrs     x1, CurrentEL
+    cmp     x1, #4
+    b.eq    enter_el1
+    cmp     x1, #8
+    b.ne    1b
+
+    // Run EL1 in AArch64 and deliver interrupts there. Use the physical
+    // counter as the time base for the EL1 virtual timer.
+    mov     x1, #(1 << 31)
+    msr     hcr_el2, x1
+    msr     cntvoff_el2, xzr
+    mov     x1, #0x3c5          // EL1h with D, A, I and F masked
+    msr     spsr_el2, x1
+    adr     x1, enter_el1
+    msr     elr_el2, x1
+    eret
+
+enter_el1:
+    msr     spsel, #1
+    // Set the required RES1 bits and leave translation and caches off.
+    mov     x1, #0x0800
+    movk    x1, #0x30d0, lsl #16
+    msr     sctlr_el1, x1
+    adr     x1, vectors
+    msr     vbar_el1, x1
+    isb
+    adrp    x1, __boot_stack_top
     add     x1, x1, :lo12:__boot_stack_top
     mov     sp, x1
 

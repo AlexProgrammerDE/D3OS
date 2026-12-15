@@ -1,7 +1,7 @@
 //! Minimal drivers for the BCM2711 system on chip of the Raspberry Pi 4.
 //!
 //! The MMU is still off, so every access goes to physical memory and all memory is treated as device memory.
-//! This only uses plain volatile loads and stores. Atomics need the MMU and caches, so there are no locks yet.
+//! This only uses plain volatile loads and stores. Avoid exclusive accesses until the MMU maps normal memory.
 
 use core::fmt;
 use core::ptr::{read_volatile, write_volatile};
@@ -101,5 +101,32 @@ impl fmt::Write for Uart {
             self.write_byte(byte);
         }
         Ok(())
+    }
+}
+
+/// GIC-400 distributor and CPU interface for core 0.
+pub mod gic {
+    use super::{read, write};
+
+    const DISTRIBUTOR: usize = 0xFF84_1000;
+    const CPU: usize = 0xFF84_2000;
+    pub const VIRTUAL_TIMER: u32 = 27;
+
+    pub fn init() {
+        unsafe {
+            write(DISTRIBUTOR + 0x100, 1 << VIRTUAL_TIMER); // ISENABLER0
+            write(CPU + 0x04, 0xff); // Accept all interrupt priorities.
+            write(DISTRIBUTOR, 1);
+            write(CPU, 1);
+            core::arch::asm!("dsb sy", "isb", options(nostack));
+        }
+    }
+
+    pub fn acknowledge() -> u32 {
+        unsafe { read(CPU + 0x0c) }
+    }
+
+    pub fn end(ack: u32) {
+        unsafe { write(CPU + 0x10, ack) }
     }
 }

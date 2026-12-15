@@ -60,11 +60,16 @@ cargo make --no-workspace image
 
 ## Raspberry Pi 4 (aarch64, early work)
 
-The port to the Raspberry Pi 4 lives in `os/kernel_aarch64`. At the moment, it only boots on the first core and prints to the serial console.
+The port to the Raspberry Pi 4 lives in `os/kernel_aarch64`. The kernel starts on core 0 and runs at exception level 1 (EL1). It prints a message on the serial console each time the timer interrupts the CPU, about once per second.
 
 To build it and run it in QEMU, install `qemu-system-aarch64` (on Debian/Ubuntu: `qemu-system-arm`) and execute:
 ```bash
 cargo make --no-workspace qemu-rpi4
+```
+
+To test the switch to EL1 and at least three consecutive timer interrupts, run the QEMU test with GNU `timeout` installed.
+```bash
+cargo make --no-workspace test-rpi4
 ```
 
 To only build the raw kernel image _loader/kernel8.img_, run:
