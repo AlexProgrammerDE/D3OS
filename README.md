@@ -58,6 +58,29 @@ To only build the bootable image _d3os.img_, run:
 cargo make --no-workspace image
 ```
 
+## Raspberry Pi 4 (aarch64, early work)
+
+The port to the Raspberry Pi 4 lives in `os/kernel_aarch64`. At the moment, it only boots on the first core and prints to the serial console.
+
+To build it and run it in QEMU, install `qemu-system-aarch64` (on Debian/Ubuntu: `qemu-system-arm`) and execute:
+```bash
+cargo make --no-workspace qemu-rpi4
+```
+
+To only build the raw kernel image _loader/kernel8.img_, run:
+```bash
+cargo make --no-workspace image-rpi4
+```
+
+To boot it on a real Raspberry Pi 4, copy _kernel8.img_ to the boot partition of a Raspberry Pi OS SD card and add these lines to _config.txt_:
+```
+arm_64bit=1
+kernel=kernel8.img
+enable_uart=1
+dtoverlay=disable-bt
+```
+The output appears on UART0 (GPIO14 TXD on pin 8, GPIO15 RXD on pin 10) at 115200 baud.
+
 ## Debugging 
 
 ### In a terminal with gdb

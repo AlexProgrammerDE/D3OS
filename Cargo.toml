@@ -3,6 +3,7 @@ resolver = "2"
 
 members = [
     "os/kernel",
+    "os/kernel_aarch64",
     "os/application/about",
     "os/application/doom",
     "os/application/hello",

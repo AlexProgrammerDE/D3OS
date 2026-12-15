@@ -14,6 +14,18 @@ QEMU_AUDIO_DEVICE = { source = "${CARGO_MAKE_RUST_TARGET_OS}", default_value = "
 QEMU_DISPLAY = { source = "${CARGO_MAKE_RUST_TARGET_OS}", default_value = "gtk,gl=on,zoom-to-fit=off", mapping = { "macos" = "cocoa" } }
 QEMU_VIRTIO_DEVICE = { source = "${CARGO_MAKE_RUST_TARGET_OS}", default_value = "virtio-vga-gl", mapping = { "macos" = "virtio-vga" } }
 RUSTFLAGS="--cfg getrandom_backend=\"rdrand\""
+# The aarch64 kernel has its own build tasks (see "Raspberry Pi 4 tasks" below)
+CARGO_MAKE_WORKSPACE_SKIP_MEMBERS = ["os/kernel_aarch64"]
+AARCH64_TARGET = "aarch64-unknown-none-softfloat"
+AARCH64_KERNEL_IMAGE = "${BOOTLOADER_DIRECTORY}/kernel8.img"
+
+[env.development]
+AARCH64_CARGO_PROFILE = "dev"
+AARCH64_BUILD_DIRECTORY = "${CARGO_MAKE_WORKSPACE_WORKING_DIRECTORY}/target/${AARCH64_TARGET}/debug"
+
+[env.production]
+AARCH64_CARGO_PROFILE = "release"
+AARCH64_BUILD_DIRECTORY = "${CARGO_MAKE_WORKSPACE_WORKING_DIRECTORY}/target/${AARCH64_TARGET}/release"
 
 #VIRGL_DEBUG = "all"
 #GALLIUM_DEBUG = "trace"
@@ -176,6 +188,31 @@ args = [ "-N", "${OVMF_URL}" ]
 command = "cargo"
 args = [ "test" ]
 
+# Raspberry Pi 4 tasks
+
+[tasks.qemu-rpi4]
+command = "qemu-system-aarch64"
+dependencies = [ "image-rpi4" ]
+args = [
+    "-machine", "raspi4b",
+    "-kernel", "${AARCH64_KERNEL_IMAGE}",
+    "-display", "none",
+    "-serial", "stdio",
+]
+
+[tasks.compile-rpi4]
+command = "cargo"
+args = [ "build", "-p", "kernel_aarch64", "-Z", "build-std=core", "-Z", "build-std-features=compiler-builtins-mem", "--target", "${AARCH64_TARGET}", "--profile", "${AARCH64_CARGO_PROFILE}" ]
+
+# kernel8.img is the raw binary that the Raspberry Pi firmware loads from the boot partition
+[tasks.image-rpi4]
+script = '''
+SYSROOT="$(rustc --print sysroot)"
+HOST="$(rustc -vV | sed -n 's/^host: //p')"
+"${SYSROOT}/lib/rustlib/${HOST}/bin/llvm-objcopy" -O binary "${AARCH64_BUILD_DIRECTORY}/kernel_aarch64" "${AARCH64_KERNEL_IMAGE}"
+'''
+dependencies = [ "compile-rpi4" ]
+
 # Build tasks
 
 [tasks.link-members]
@@ -255,6 +292,7 @@ args = [ "-rf",
     "${CARGO_MAKE_WORKSPACE_WORKING_DIRECTORY}/d3os.img",
     "${CARGO_MAKE_WORKSPACE_WORKING_DIRECTORY}/hdd.img",
     "${BOOTLOADER_DIRECTORY}/kernel.elf",
+    "${AARCH64_KERNEL_IMAGE}",
     "${BOOTLOADER_DIRECTORY}/initrd.tar",
     "${INITRD_DIRECTORY}/bin",
     "RELEASEX64_OVMF.fd",

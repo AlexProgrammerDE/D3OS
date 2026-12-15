@@ -130,6 +130,7 @@ d3os.img
 hdd.img
 RELEASEX64_OVMF.fd
 loader/kernel.elf
+loader/kernel8.img
 loader/initrd.tar
 loader/initrd/bin
 loader/towboot.efi

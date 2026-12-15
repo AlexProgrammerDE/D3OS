@@ -1,0 +1,11 @@
+[package]
+edition = "2024"
+name = "kernel_aarch64"
+version = "0.1.0"
+build = "build.rs"
+
+[[bin]]
+name = "kernel_aarch64"
+path = "src/main.rs"
+test = false
+bench = false
