@@ -89,6 +89,9 @@ def check_boot(vm, source, heap):
     assert "Network unavailable" in exchange(vm,b"remote on\r")
     if source == "ATAG":
         assert "4 CPUs, 1229 primes" in exchange(vm,b"cores\r")
+    for page in ("system","tasks","network"):
+        assert "HDMI desktop" in exchange(vm, f"desktop {page}\r".encode())
+    assert "HDMI console" in exchange(vm, b"desktop off\r")
     previous = 0
     previous_runs = [0, 0]
     for _ in range(3):

@@ -82,6 +82,8 @@ pub enum SystemCall {
     #[cfg(all(target_arch = "aarch64", target_os = "none"))]
     Gpio,
     #[cfg(all(target_arch = "aarch64", target_os = "none"))]
+    Desktop,
+    #[cfg(all(target_arch = "aarch64", target_os = "none"))]
     Reply,
     #[cfg(all(target_arch = "aarch64", target_os = "none"))]
     ReceiveMessage,

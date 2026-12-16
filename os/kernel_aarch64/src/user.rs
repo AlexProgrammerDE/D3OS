@@ -183,7 +183,9 @@ extern "C" fn handle_user_sync(frame: &mut ExceptionFrame, esr: u64) -> usize {
             if c != 2 || b == 0 || !user_access(a, 1, true) {
                 Errno::EINVAL as isize
             } else {
-                match Uart::get().read_byte().or_else(|| crate::usb::input().map(Ok)) {
+                let byte = Uart::get().read_byte().or_else(|| crate::usb::input().map(Ok));
+                crate::display::update();
+                match byte {
                     Some(Ok(byte)) => {
                         unsafe { (a as *mut u8).write(byte) };
                         1
@@ -217,6 +219,7 @@ extern "C" fn handle_user_sync(frame: &mut ExceptionFrame, esr: u64) -> usize {
         n if n == SystemCall::ReceiveMessage as u64 => convert_syscall_result_to_ret_code(receive(a, b)),
         n if n == SystemCall::Reply as u64 => convert_syscall_result_to_ret_code(message(a, b).and_then(|bytes| scheduler::reply(&bytes))),
         n if n == SystemCall::ProcessCount as u64 => scheduler::count() as isize,
+        n if n == SystemCall::Desktop as u64 => convert_syscall_result_to_ret_code(crate::display::show(a)),
         n if n == SystemCall::Gpio as u64 => convert_syscall_result_to_ret_code(crate::bcm2711::header(a, b)),
         n if n == SystemCall::ProcessId as u64 => process_id(a),
         n if n == SystemCall::GetSystemTime as u64 => (timer::ticks() * 1000 / timer::HZ) as isize,

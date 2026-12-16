@@ -137,6 +137,12 @@ pub fn transfer(lba: u32, buffer: &mut [u8; 512], store: bool) -> Result<(), ()>
     .map_err(|_| ())
 }
 
+pub fn pointer() -> Option<(i32, i32, u8)> {
+    let lock = BUS.lock();
+    let mouse = &lock.as_ref()?.mouse;
+    Some((mouse.x, mouse.y, mouse.buttons))
+}
+
 pub fn input() -> Option<u8> {
     let mut lock = BUS.lock();
     let bus = lock.as_mut()?;

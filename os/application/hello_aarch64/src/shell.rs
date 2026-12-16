@@ -96,6 +96,30 @@ fn execute(uart: &mut Console, command: &str) {
         }
         return;
     }
+    if verb == "desktop" {
+        let page = match args {
+            "off" => 0,
+            "" | "system" => 1,
+            "tasks" => 2,
+            "network" => 3,
+            _ => {
+                let _ = writeln!(uart, "Usage: desktop [system|tasks|network|off]");
+                return;
+            }
+        };
+        match syscall(Desktop, &[page]) {
+            Ok(0) => {
+                let _ = writeln!(uart, "HDMI console");
+            }
+            Ok(_) => {
+                let _ = writeln!(uart, "HDMI desktop. Type desktop off to return.");
+            }
+            Err(_) => {
+                let _ = writeln!(uart, "Desktop unavailable");
+            }
+        }
+        return;
+    }
     if verb == "dns" {
         if syscall(Resolve, &[args.as_ptr() as usize, args.len()]).is_ok() {
             let _ = writeln!(uart, "Use ip to read the DNS result");
@@ -136,7 +160,7 @@ fn execute(uart: &mut Console, command: &str) {
         "help" => {
             let _ = writeln!(
                 uart,
-                "help  cores  remote on|off  nettest  dns NAME  ip  usb  board  gpio PIN [in|low|high]  ls [DIR]  cat FILE  ps  threads  echo TEXT  run NAME [TEXT]  exit"
+                "help  desktop  cores  remote on|off  nettest  dns NAME  ip  usb  board  gpio PIN [in|low|high]  ls [DIR]  cat FILE  ps  threads  echo TEXT  run NAME [TEXT]  exit"
             );
             let _ = writeln!(uart, "mkdir DIR  touch FILE  write FILE TEXT  seek FILE OFFSET [TEXT]  rm PATH");
             let _ = writeln!(uart, "Use /tmp for temporary files and /sd for a mounted FAT32 volume.");
