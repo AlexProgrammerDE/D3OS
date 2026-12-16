@@ -60,7 +60,7 @@ cargo make --no-workspace image
 
 ## Raspberry Pi 4 (aarch64, early work)
 
-The port to the Raspberry Pi 4 lives in `os/kernel_aarch64`. The kernel starts on core 0 and runs at exception level 1 (EL1). It prints a message on the serial console each time the timer interrupts the CPU, about once per second.
+The port to the Raspberry Pi 4 lives in `os/kernel_aarch64`. The kernel starts on core 0 and runs at exception level 1 (EL1). The timer interrupts the CPU 30 times per second. Each interrupt switches to the next kernel thread in round-robin order. Two workers each have a 64 KiB stack and keep their own counters. The boot thread reports both counters over the serial console about once per second.
 
 To build it and run it in QEMU, install `qemu-system-aarch64` (on Debian/Ubuntu: `qemu-system-arm`) and execute:
 ```bash
@@ -71,7 +71,7 @@ The kernel enables the memory management unit (MMU) and both instruction and dat
 
 The kernel reads the RAM layout from the firmware device tree or from QEMU boot tags (ATAGs). It uses only complete, unreserved 2 MiB blocks in the first GiB of RAM. The page allocator supplies 4 KiB pages and reserves 1 MiB for the kernel heap.
 
-Install GNU `timeout` and the device tree compiler (`dtc`) to run the QEMU test. It boots both ways and checks EL1, the MMU, cache settings, page permissions, memory reservations, allocation, and timer interrupts.
+Install GNU `timeout` and the device tree compiler (`dtc`) to run the QEMU test. It boots both ways and checks EL1, the MMU, cache settings, page permissions, memory reservations, allocation, and the order and progress of both workers.
 ```bash
 cargo make --no-workspace test-rpi4
 ```

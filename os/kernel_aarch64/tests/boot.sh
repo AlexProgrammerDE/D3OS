@@ -21,11 +21,24 @@ test_boot() {
         /^MMU and caches enabled, page permissions verified$/ { mmu = 1 }
         $0 == "Kernel heap at " heap { ready = 1 }
         /^Timer tick:/ {
-            ticks++
-            if (!el1 || !ram || !mmu || !ready || $0 != "Timer tick: " ticks) failed = 1
+            if (!el1 || !ram || !mmu || !ready || pending) failed = 1
+            tick += 30
+            if ($0 != "Timer tick: " tick) failed = 1
+            pending = 1
+        }
+        /^Thread / {
+            # Each round runs both workers, then the reporting boot thread.
+            expected = "Thread " pending ": " (tick / 3) " runs, last tick " (tick - 3 + pending)
+            if (!pending || $0 != expected) failed = 1
+            if (pending == 2) {
+                reports++
+                pending = 0
+            } else {
+                pending++
+            }
         }
         /Panic|Exception vector/ { failed = 1 }
-        END { exit (failed || ticks < 3) }
+        END { exit (failed || reports < 3) }
     '
 }
 

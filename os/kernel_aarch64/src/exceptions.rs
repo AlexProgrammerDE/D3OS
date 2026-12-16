@@ -3,6 +3,30 @@
 use crate::bcm2711::Uart;
 use core::fmt::Write;
 
+/// Layout shared with the IRQ entry and return code below. SP points to
+/// the frame itself. The soft-float kernel does not use SIMD registers.
+#[repr(C, align(16))]
+pub struct IrqFrame {
+    x: [u64; 31],
+    elr: u64,
+    spsr: u64,
+    padding: u64,
+}
+
+impl IrqFrame {
+    pub fn new(entry: extern "C" fn(usize) -> !, id: usize) -> Self {
+        // EL1h with IRQs enabled, and debug, SError and FIQ masked.
+        let mut frame = Self {
+            x: [0; 31],
+            elr: entry as usize as u64,
+            spsr: 0x345,
+            padding: 0,
+        };
+        frame.x[0] = id as u64;
+        frame
+    }
+}
+
 core::arch::global_asm!(
     r#"
 .section .text.vectors, "ax"
@@ -30,9 +54,7 @@ fatal:
     b       fatal_exception
 
 irq:
-    // Save the registers that an AAPCS64 call can clobber. The kernel
-    // uses the soft-float target, so Rust does not use SIMD registers.
-    stp     x0, x1, [sp, #-160]!
+    stp     x0, x1, [sp, #-{frame_size}]!
     stp     x2, x3, [sp, #16]
     stp     x4, x5, [sp, #32]
     stp     x6, x7, [sp, #48]
@@ -41,9 +63,32 @@ irq:
     stp     x12, x13, [sp, #96]
     stp     x14, x15, [sp, #112]
     stp     x16, x17, [sp, #128]
-    stp     x18, x30, [sp, #144]
+    stp     x18, x19, [sp, #144]
+    stp     x20, x21, [sp, #160]
+    stp     x22, x23, [sp, #176]
+    stp     x24, x25, [sp, #192]
+    stp     x26, x27, [sp, #208]
+    stp     x28, x29, [sp, #224]
+    mrs     x1, elr_el1
+    mrs     x2, spsr_el1
+    stp     x30, x1, [sp, #240]
+    str     x2, [sp, #256]
+
+    mov     x0, sp
     bl      handle_irq
-    ldp     x18, x30, [sp, #144]
+    mov     sp, x0
+    clrex
+
+    ldr     x2, [sp, #256]
+    ldp     x30, x1, [sp, #240]
+    msr     spsr_el1, x2
+    msr     elr_el1, x1
+    ldp     x28, x29, [sp, #224]
+    ldp     x26, x27, [sp, #208]
+    ldp     x24, x25, [sp, #192]
+    ldp     x22, x23, [sp, #176]
+    ldp     x20, x21, [sp, #160]
+    ldp     x18, x19, [sp, #144]
     ldp     x16, x17, [sp, #128]
     ldp     x14, x15, [sp, #112]
     ldp     x12, x13, [sp, #96]
@@ -52,9 +97,10 @@ irq:
     ldp     x6, x7, [sp, #48]
     ldp     x4, x5, [sp, #32]
     ldp     x2, x3, [sp, #16]
-    ldp     x0, x1, [sp], #160
+    ldp     x0, x1, [sp], #{frame_size}
     eret
-"#
+"#,
+    frame_size = const size_of::<IrqFrame>(),
 );
 
 #[unsafe(no_mangle)]
