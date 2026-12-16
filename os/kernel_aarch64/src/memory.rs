@@ -10,6 +10,7 @@ pub const BLOCKS: usize = 512;
 pub struct MemoryMap {
     pub pi4b: bool,
     pub pcie: bool,
+    pub genet: bool,
     pub sd_host: Option<crate::sd::Host>,
     pub source: &'static str,
     pub ram_bytes: usize,
@@ -69,6 +70,7 @@ impl MemoryMap {
         let mut map = Self {
             pi4b: false,
             pcie: false,
+            genet: false,
             sd_host: Some(crate::sd::Host::Legacy),
             source: "ATAG",
             ram_bytes: 0,
@@ -115,8 +117,9 @@ impl MemoryMap {
             assert!(range.start >= BLOCK && range.end <= BLOCKS * BLOCK && !range.is_empty(), "Invalid initrd range");
             map.reserve(range.start, range.len());
         }
-        if map.pcie {
-            map.pcie = map.usable[DMA / BLOCK];
+        if map.pcie || map.genet {
+            map.pcie &= map.usable[DMA / BLOCK];
+            map.genet &= map.usable[DMA / BLOCK];
             map.reserve(DMA, BLOCK);
         }
         // The linker keeps the image, tables and boot stack in block zero.
@@ -129,6 +132,7 @@ impl MemoryMap {
         self.sd_host = crate::sd::Host::from_tree(&tree);
         let root = tree.find_node("/").expect("Missing root");
         self.pi4b = root.compatible().is_some_and(|ids| ids.all().any(|id| id == "raspberrypi,4-model-b"));
+        self.genet = self.pi4b && enabled(&tree, "brcm,bcm2711-genet-v5");
         self.pcie = self.pi4b && enabled(&tree, "brcm,bcm2711-pcie");
         for node in root.children() {
             if node.name.split('@').next() == Some("memory") && node.property("status").and_then(|p| p.as_str()) != Some("disabled") {

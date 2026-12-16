@@ -84,6 +84,7 @@ def check_boot(vm, source, heap):
     assert "Raspberry Pi 4 Model B revision" in exchange(vm, b"board\r")
     assert "xHCI unavailable" in exchange(vm, b"usb\r")
     assert "No such file" in exchange(vm, b"ls /usb\r")
+    assert "GENET unavailable" in exchange(vm, b"ip\r")
     previous = 0
     previous_runs = [0, 0]
     for _ in range(3):

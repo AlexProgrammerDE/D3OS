@@ -19,4 +19,4 @@ syscall = { path = "../library/syscall", default-features = false }
 goblin = { version = "0.10", default-features = false, features = ["elf32", "elf64", "endian_fd"] }
 tar-no-std = "0.5"
 fatfs = { package = "starry-fatfs", version = "0.4.1-preview.2", default-features = false, features = ["alloc", "lfn"] }
-bcm2711-hal = { version = "=0.2.0", default-features = false, features = ["critical-section-impl", "xhci"] }
+bcm2711-hal = { version = "=0.2.0", default-features = false, features = ["critical-section-impl", "xhci", "ethernet"] }

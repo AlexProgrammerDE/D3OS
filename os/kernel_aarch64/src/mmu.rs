@@ -70,9 +70,11 @@ pub unsafe fn enable(map: &MemoryMap) {
             }
         }
 
-        if map.pcie {
+        if map.pcie || map.genet {
             use crate::memory::DMA;
             LOW.0[DMA / BLOCK] = DMA as u64 | BLOCK_ENTRY | ACCESSED | INNER_SHAREABLE | PXN | UXN | (2 << 2);
+        }
+        if map.pcie {
             // Identity mapping for the PCIe outbound window at 24 GiB.
             ROOT.0[24] = bcm2711_hal::pcie::OUTBOUND_CPU | BLOCK_ENTRY | ACCESSED | DEVICE | PXN | UXN;
         }

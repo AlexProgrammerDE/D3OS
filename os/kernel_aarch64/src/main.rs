@@ -14,6 +14,7 @@ mod hid;
 mod loader;
 mod memory;
 mod mmu;
+mod network;
 mod scheduler;
 mod sd;
 mod timer;
@@ -56,6 +57,10 @@ extern "C" fn kernel_main(boot_data: usize) -> ! {
     }
     let _ = writeln!(uart, "Kernel heap at {heap:#x}");
 
+    if map.genet {
+        network::init();
+        let _ = write!(uart, "{}", network::status());
+    }
     if map.pcie {
         match usb::init() {
             Ok(()) => {
