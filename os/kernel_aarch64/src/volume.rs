@@ -1,16 +1,16 @@
 //! FAT32 data volume. Finish each operation with a clean FAT and FSInfo
 //! sector so an idle console can be powered off without a shutdown syscall.
 
-use crate::sd::{Card, Disk};
+use crate::sd::{Disk, Host, Partition};
 use alloc::string::String;
 use fatfs::{Error, FatType, FileSystem, FsOptions, Read, Seek, SeekFrom, Write};
 use naming::shared_types::{FileType, OpenOptions, RawDirent};
 use syscall::return_vals::{Errno, SyscallResult};
 
-static CARD: spin::Once<Card> = spin::Once::new();
+static PARTITION: spin::Once<Partition> = spin::Once::new();
 
-fn filesystem(card: Card) -> Result<FileSystem<Disk>, Errno> {
-    let disk = Disk::new(card).map_err(|_| Errno::EUNKN)?;
+fn filesystem(partition: Partition) -> Result<FileSystem<Disk>, Errno> {
+    let disk = Disk::new(partition);
     let fs = FileSystem::new(disk, FsOptions::new()).map_err(error)?;
     if fs.fat_type() != FatType::Fat32 {
         return Err(Errno::EINVAL);
@@ -18,13 +18,11 @@ fn filesystem(card: Card) -> Result<FileSystem<Disk>, Errno> {
     Ok(fs)
 }
 
-pub fn mount() -> bool {
-    let Ok(card) = Card::init() else { return false };
-    if filesystem(card).and_then(|fs| fs.unmount().map_err(error)).is_err() {
-        return false;
-    }
-    CARD.call_once(|| card);
-    true
+pub fn mount(host: Host) -> Option<u32> {
+    let partition = Partition::discover(host).ok()?;
+    filesystem(partition).ok()?.unmount().ok()?;
+    PARTITION.call_once(|| partition);
+    Some(partition.start)
 }
 
 fn error(e: Error<()>) -> Errno {
@@ -39,7 +37,7 @@ fn error(e: Error<()>) -> Errno {
 }
 
 fn access<T>(op: impl FnOnce(&FileSystem<Disk>) -> Result<T, Error<()>>) -> Result<T, Errno> {
-    let fs = filesystem(*CARD.get().ok_or(Errno::ENOENT)?)?;
+    let fs = filesystem(*PARTITION.get().ok_or(Errno::ENOENT)?)?;
     let result = op(&fs);
     fs.unmount().map_err(error)?;
     result.map_err(error)
@@ -50,7 +48,7 @@ pub fn path(path: &str) -> Result<Option<String>, Errno> {
     if parts.next() != Some("sd") {
         return Ok(None);
     }
-    if CARD.get().is_none() {
+    if PARTITION.get().is_none() {
         return Err(Errno::ENOENT);
     }
     let mut relative = String::new();

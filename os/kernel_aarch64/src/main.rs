@@ -46,11 +46,14 @@ extern "C" fn kernel_main(boot_data: usize) -> ! {
         let archive = unsafe { core::slice::from_raw_parts(range.start as *const u8, range.len()) };
         tar_no_std::TarArchiveRef::new(archive).ok()
     });
-    let sd = volume::mount();
-    if sd {
-        let _ = writeln!(uart, "FAT32 mounted at /sd");
+    let sd = map.sd_host.and_then(|host| {
+        let _ = writeln!(uart, "SD host: {host:?}");
+        volume::mount(host)
+    });
+    if let Some(start) = sd {
+        let _ = writeln!(uart, "FAT32 mounted at /sd (LBA {start})");
     }
-    let program = if vfs::mount(archive, sd) {
+    let program = if vfs::mount(archive, sd.is_some()) {
         match vfs::binary("hello").map_err(|_| "missing executable").and_then(loader::Program::parse) {
             Ok(program) => {
                 let _ = writeln!(uart, "Loaded bin/hello from initrd at entry {:#x}", program.entry);

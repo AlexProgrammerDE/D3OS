@@ -97,7 +97,19 @@ On the first run, the task creates a 64 MiB FAT32 image at `target/rpi4-sd.img`.
 
 At the prompt, type `write /sd/note.txt Hello D3OS`. Wait for the prompt to return before you stop QEMU. Run the same task again and type `cat /sd/note.txt` to read the saved text.
 
-The SD driver targets the QEMU `raspi4b` controller. It accepts a dedicated FAT32 volume with the boot sector at sector zero, 512-byte sectors and the label `D3OSDATA`. The kernel never formats the disk. Use ASCII paths with up to four components below `/sd`. A write must start at or before the end of the file. Close all SD handles before you remove an SD file or directory. This setup has only been tested in QEMU.
+To test the Pi 4 EMMC2 controller with a partitioned card, install Python 3.11 or later and the device tree compiler (`dtc`) as well. Run the following task.
+
+```bash
+cargo make --no-workspace qemu-rpi4-emmc2
+```
+
+The task creates a 128 MiB image at `target/rpi4-emmc2.img` and reuses it on later runs. Back it up before you run `cargo clean`. QEMU loads the kernel directly. The first partition contains an empty FAT32 volume for boot partition tests. The second partition holds the files under `/sd`.
+
+On a BCM2711 device tree, the kernel uses EMMC2 only if the device tree enables it. QEMU boots with ATAGs use the legacy controller. Both paths have only been tested in QEMU.
+
+The kernel mounts a FAT32 volume with 512-byte sectors and the label `D3OSDATA` in its boot sector. The volume can start at sector zero or occupy one inactive primary MBR partition of type `0x0B` or `0x0C`. The kernel skips active partitions and rejects overlapping partitions, multiple matching volumes, and protective GPT entries. It never formats the disk.
+
+Use ASCII paths with up to four components below `/sd`. A write must start at or before the end of the file. Close all SD handles before you remove an SD file or directory. This setup has only been tested in QEMU.
 
 Each process can open up to eight files or directories. Each handle has its own position. The shell uses `Open`, `Read`, `Write`, `Seek`, `Readdir`, `Close`, `MkDir`, `Touch`, and `Unlink`. A read returns zero bytes at the end of a file.
 
@@ -111,7 +123,7 @@ The build compiles three Rust programs in `os/application/hello_aarch64`. The `c
 
 At startup, the kernel runs two copies of `bin/hello` at EL0. Each process has private page tables, data, and a 64 KiB stack. After both processes exit, the shell uses `ProcessExecuteBinary` to start a child and `ThreadJoin` to wait for it. Each process has one thread. If the archive is missing, the shell still accepts built-in commands. If one executable is invalid, you can still run the other.
 
-Install Python 3.11 or later, the device tree compiler (`dtc`), `dosfstools`, and `mtools` to run the QEMU test. It checks both boot paths, memory protection, process isolation, and scheduling. It checks directory listings, file reads across buffer boundaries, independent file positions, shell restarts, and recovery after a child process faults. It also tests an invalid entry point and a boot without an archive. The SD tests start QEMU twice with a temporary image, compare file contents with `mtype`, and check the volume with `fsck.fat`. They verify that a volume with a different label stays unchanged.
+Install Python 3.11 or later, the device tree compiler (`dtc`), `dosfstools`, and `mtools` to run the QEMU test. It checks both boot paths, memory protection, process isolation, and scheduling. It checks directory listings, file reads across buffer boundaries, independent file positions, shell restarts, and recovery after a child process faults. It also tests an invalid entry point and a boot without an archive. The SD tests start QEMU twice with a temporary image, compare file contents with `mtype`, and check the volume with `fsck.fat`. They also check that the MBR, boot partition, space after the data partition, and a volume with a different label stay unchanged.
 ```bash
 cargo make --no-workspace test-rpi4
 ```

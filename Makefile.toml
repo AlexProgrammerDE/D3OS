@@ -214,10 +214,15 @@ exec qemu-system-aarch64 -machine raspi4b -kernel "${AARCH64_KERNEL_IMAGE}" \
     -initrd "${AARCH64_INITRD}" -drive "if=sd,format=raw,file=$SD_IMAGE" -display none -serial stdio
 '''
 
+[tasks.qemu-rpi4-emmc2]
+dependencies = [ "image-rpi4" ]
+command = "python3"
+args = [ "os/kernel_aarch64/tests/emmc2.py", "${AARCH64_KERNEL_IMAGE}", "${AARCH64_INITRD}" ]
+
 [tasks.test-rpi4]
 dependencies = [ "image-rpi4" ]
 command = "python3"
-args = [ "os/kernel_aarch64/tests/boot.py", "${AARCH64_KERNEL_IMAGE}", "${AARCH64_INITRD}" ]
+args = [ "-B", "os/kernel_aarch64/tests/boot.py", "${AARCH64_KERNEL_IMAGE}", "${AARCH64_INITRD}" ]
 
 [tasks.apps-rpi4]
 command = "cargo"

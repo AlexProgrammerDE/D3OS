@@ -12,6 +12,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import emmc2
+
 image, initrd = sys.argv[1:]
 hello = "Hello from Rust in D3OS EL0!"
 prompt = b"d3os> "
@@ -223,6 +225,71 @@ def sd_files(directory):
     assert checksum() == before
 
 
+def partitioned_card(directory):
+    card, dtb = emmc2.prepare(directory)
+    args = emmc2.arguments(card, dtb)
+    start = emmc2.DATA_START * emmc2.SECTOR
+    size = emmc2.DATA_COUNT * emmc2.SECTOR
+
+    def protected_hash():
+        digest = hashlib.sha256()
+        with card.open("rb") as stream:
+            for _ in range(start // (1024 * 1024)):
+                digest.update(stream.read(1024 * 1024))
+            stream.seek(start + size)
+            digest.update(stream.read())
+        return digest.digest()
+
+    def save(vm):
+        boot = exchange(vm)
+        assert "SD host: Emmc2" in boot
+        assert f"FAT32 mounted at /sd (LBA {emmc2.DATA_START})" in boot
+        assert exchange(vm, b"write /sd/keep.txt persistent\r") == "write /sd/keep.txt persistent\n"
+
+    def restore(vm):
+        assert "SD host: Emmc2" in exchange(vm)
+        assert exchange(vm, b"cat /sd/keep.txt\r") == "cat /sd/keep.txt\npersistent\n"
+
+    def reject(vm):
+        assert "FAT32 mounted" not in exchange(vm)
+        assert "sd/" not in exchange(vm, b"ls /\r")
+
+    before = protected_hash()
+    test(save, "-initrd", initrd, *args)
+    test(restore, *args)
+    assert protected_hash() == before
+    assert subprocess.check_output(["mtype", "-i", f"{card}@@{start}", "::/keep.txt"]) == b"persistent\n"
+    volume = directory / "data.fat"
+    with card.open("rb") as source, volume.open("xb") as out:
+        source.seek(start)
+        for _ in range(size // (1024 * 1024)):
+            out.write(source.read(1024 * 1024))
+    subprocess.run(["fsck.fat", "-n", volume], check=True)
+
+    # A sparse 4 GiB image switches QEMU to SDHC block addressing and CSD v2.
+    with card.open("r+b") as stream:
+        stream.truncate(4 * 1024**3)
+    test(restore, *args)
+
+    disabled = directory / "disabled.dtb"
+    source = Path(emmc2.__file__).with_suffix(".dts").read_text()
+    subprocess.run(["dtc", "-I", "dts", "-O", "dtb", "-o", disabled],
+                   input=source.replace('"okay"', '"disabled"'), text=True, check=True)
+    test(reject, *emmc2.arguments(card, disabled))
+
+    # Keep a valid FAT boot sector but make the partition too small,
+    # overlap its neighbour, exceed the card, or mark it active.
+    with card.open("rb") as stream:
+        mbr = stream.read(512)
+    for offset, value in [(462 + 12, 2048), (446 + 12, emmc2.DATA_START),
+                          (462 + 12, 0xffffffff), (462, 0x80)]:
+        invalid = bytearray(mbr)
+        struct.pack_into("<I", invalid, offset, value)
+        with card.open("r+b") as stream:
+            stream.write(invalid)
+        test(reject, *args)
+
+
 with tempfile.TemporaryDirectory(dir="target") as directory:
     dtb = Path(directory) / "memory.dtb"
     subprocess.run(["dtc", "-I", "dts", "-O", "dtb", "-o", dtb,
@@ -248,3 +315,4 @@ with tempfile.TemporaryDirectory(dir="target") as directory:
     test(child_fault, "-initrd", bad)
     test(no_archive)
     sd_files(directory)
+    partitioned_card(Path(directory))

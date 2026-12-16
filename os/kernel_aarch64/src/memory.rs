@@ -8,6 +8,7 @@ pub const BLOCK: usize = 512 * PAGE;
 pub const BLOCKS: usize = 512;
 
 pub struct MemoryMap {
+    pub sd_host: Option<crate::sd::Host>,
     pub source: &'static str,
     pub ram_bytes: usize,
     usable: [bool; BLOCKS],
@@ -21,6 +22,7 @@ impl MemoryMap {
     pub unsafe fn read(addr: usize) -> Self {
         assert!(addr != 0 && addr.is_multiple_of(4), "Missing or misaligned boot data");
         let mut map = Self {
+            sd_host: Some(crate::sd::Host::Legacy),
             source: "ATAG",
             ram_bytes: 0,
             usable: [false; BLOCKS],
@@ -72,6 +74,7 @@ impl MemoryMap {
     }
 
     fn read_fdt(&mut self, tree: Fdt<'_>) {
+        self.sd_host = crate::sd::Host::from_tree(&tree);
         let root = tree.find_node("/").expect("Missing root");
         for node in root.children() {
             if node.name.split('@').next() == Some("memory") && node.property("status").and_then(|p| p.as_str()) != Some("disabled") {
