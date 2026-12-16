@@ -79,6 +79,8 @@ pub enum SystemCall {
     WorkerStatus,
     #[cfg(all(target_arch = "aarch64", target_os = "none"))]
     Unlink,
+    #[cfg(all(target_arch = "aarch64", target_os = "none"))]
+    Gpio,
 }
 
 pub const NUM_SYSCALLS: usize = mem::variant_count::<SystemCall>() as usize;

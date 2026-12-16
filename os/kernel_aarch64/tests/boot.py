@@ -76,6 +76,10 @@ def check_boot(vm, source, heap):
 
     assert "D3OS shell (PID 3)" in boot
     assert exchange(vm, b"ps\r") == "ps\nPID  Process\n3    shell\n"
+    for mode, value in [("high", 1), ("low", 0), ("in", 0)]:
+        assert f"GPIO5 = {value}" in exchange(vm, f"gpio 5 {mode}\r".encode())
+    assert "unavailable" in exchange(vm, b"gpio 14 high\r")
+    assert "unavailable" in exchange(vm, b"gpio 32\r")
     previous = 0
     previous_runs = [0, 0]
     for _ in range(3):

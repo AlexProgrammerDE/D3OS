@@ -140,3 +140,31 @@ pub mod gic {
         unsafe { write(CPU + 0x10, ack) }
     }
 }
+
+/// Read header levels without changing pin muxes. Only allow output on
+/// selected general-purpose pins, leaving UART, JTAG and serial buses alone.
+pub fn header(pin: usize, mode: usize) -> syscall::return_vals::SyscallResult {
+    use syscall::return_vals::Errno;
+    if !(2..=27).contains(&pin) || mode > 3 {
+        return Err(Errno::EINVAL);
+    }
+    unsafe {
+        if mode != 0 {
+            if !matches!(pin, 5 | 6 | 12 | 13 | 16 | 26) {
+                return Err(Errno::EACCES);
+            }
+            let reg = GPIO_BASE + 4 * (pin / 10);
+            let shift = 3 * (pin % 10);
+            let cfg = read(reg);
+            if (cfg >> shift) & 7 > 1 {
+                return Err(Errno::EBUSY);
+            }
+            // Set the output latch before enabling the output driver.
+            if mode != 1 {
+                write(GPIO_BASE + if mode == 3 { 0x1c } else { 0x28 }, 1 << pin);
+            }
+            write(reg, (cfg & !(7 << shift)) | (u32::from(mode != 1) << shift));
+        }
+        Ok(((read(GPIO_BASE + 0x34) >> pin) & 1) as usize)
+    }
+}

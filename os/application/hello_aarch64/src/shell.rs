@@ -212,10 +212,37 @@ fn execute(uart: &mut Console, command: &str) {
         }
         return;
     }
+    if verb == "gpio" {
+        let mut words = args.split_whitespace();
+        let pin = words.next().and_then(|s| s.parse::<usize>().ok());
+        let mode = match words.next() {
+            None => 0,
+            Some("in") => 1,
+            Some("low") => 2,
+            Some("high") => 3,
+            _ => 4,
+        };
+        if let Some(pin) = pin
+            && words.next().is_none()
+            && mode < 4
+        {
+            match syscall(Gpio, &[pin, mode]) {
+                Ok(level) => {
+                    let _ = writeln!(uart, "GPIO{pin} = {level}");
+                }
+                Err(_) => {
+                    let _ = writeln!(uart, "GPIO{pin} unavailable");
+                }
+            }
+        } else {
+            let _ = writeln!(uart, "Usage: gpio PIN [in|low|high]");
+        }
+        return;
+    }
     match command {
         "" => {}
         "help" => {
-            let _ = writeln!(uart, "help  ls [DIR]  cat FILE  ps  threads  echo TEXT  run NAME  exit");
+            let _ = writeln!(uart, "help  gpio PIN [in|low|high]  ls [DIR]  cat FILE  ps  threads  echo TEXT  run NAME  exit");
             let _ = writeln!(uart, "mkdir DIR  touch FILE  write FILE TEXT  seek FILE OFFSET [TEXT]  rm PATH");
             let _ = writeln!(uart, "Use /tmp for temporary files and /sd for a mounted FAT32 volume.");
             let _ = writeln!(uart, "You can also type a program name from ls.");
