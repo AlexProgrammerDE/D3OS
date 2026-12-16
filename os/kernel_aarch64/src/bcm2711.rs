@@ -31,6 +31,7 @@ mod uart {
     pub const ICR: usize = super::UART0_BASE + 0x44;
 
     pub const FR_BUSY: u32 = 1 << 3;
+    pub const FR_RXFE: u32 = 1 << 4;
     pub const FR_TXFF: u32 = 1 << 5;
     pub const LCRH_FEN: u32 = 1 << 4;
     pub const LCRH_WLEN_8: u32 = 0b11 << 5;
@@ -79,6 +80,18 @@ impl Uart {
     /// Returns a handle to a UART that `init()` has already set up, e.g. for the panic handler.
     pub fn get() -> Self {
         Uart
+    }
+
+    /// Read the next byte without blocking. Report framing or FIFO errors
+    /// so the shell can discard the entire affected command.
+    pub fn read_byte(&mut self) -> Option<Result<u8, ()>> {
+        unsafe {
+            if read(uart::FR) & uart::FR_RXFE != 0 {
+                return None;
+            }
+            let data = read(uart::DR);
+            Some(if data & 0xf00 == 0 { Ok(data as u8) } else { Err(()) })
+        }
     }
 
     pub fn write_byte(&mut self, byte: u8) {

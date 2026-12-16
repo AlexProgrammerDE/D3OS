@@ -2,9 +2,12 @@
 
 use crate::exceptions::ExceptionFrame;
 use crate::frames::{self, Frames};
+use crate::loader::Program;
 use crate::memory::PAGE;
 use crate::mmu::{self, AddressSpace};
 use alloc::collections::VecDeque;
+use core::arch::asm;
+use core::sync::atomic::{AtomicUsize, Ordering};
 use spin::Mutex;
 
 const STACK_PAGES: usize = 16;
@@ -22,27 +25,36 @@ struct Process {
 }
 
 impl Thread {
-    fn new(frame: ExceptionFrame, process: Option<Process>) -> Self {
-        let stack = frames::allocate(STACK_PAGES).expect("Cannot allocate kernel stack");
+    fn new(frame: ExceptionFrame, process: Option<Process>) -> Option<Self> {
+        let stack = frames::allocate(STACK_PAGES)?;
         let top = stack.address() + STACK_PAGES * PAGE;
         let sp = top - size_of::<ExceptionFrame>();
         unsafe { (sp as *mut ExceptionFrame).write(frame) };
-        Thread {
+        Some(Thread {
             sp,
             stack: Some(stack),
             process,
-        }
+        })
+    }
+
+    fn user(program: &Program<'_>) -> Option<Self> {
+        static NEXT_PID: AtomicUsize = AtomicUsize::new(1);
+        let process = Process {
+            space: AddressSpace::new(program)?,
+            id: NEXT_PID.fetch_add(1, Ordering::Relaxed),
+        };
+        Self::new(ExceptionFrame::user(program.entry), Some(process))
     }
 }
 
-// Access only during boot or exception handling, with IRQs masked.
+// Always mask IRQs before locking the queue on the boot core.
 static RUN_QUEUE: Mutex<VecDeque<Thread>> = Mutex::new(VecDeque::new());
 // An exiting thread still uses its kernel stack until the exception return.
 static RETIRED: Mutex<Option<Thread>> = Mutex::new(None);
 
 /// # Safety
 /// Call once on core 0 before enabling IRQs. Entry points must never return.
-pub unsafe fn init(program: Option<&crate::loader::Program<'_>>, entries: &[extern "C" fn(usize) -> !]) {
+pub unsafe fn init(program: Option<&Program<'_>>, entries: &[extern "C" fn(usize) -> !]) {
     let mut queue = RUN_QUEUE.lock();
     assert!(queue.is_empty());
     queue.push_back(Thread {
@@ -51,17 +63,39 @@ pub unsafe fn init(program: Option<&crate::loader::Program<'_>>, entries: &[exte
         process: None,
     });
     if let Some(program) = program {
-        for id in 1..=2 {
-            let process = Process {
-                id,
-                space: AddressSpace::new(program),
-            };
-            queue.push_back(Thread::new(ExceptionFrame::user(program.entry), Some(process)));
+        for _ in 0..2 {
+            queue.push_back(Thread::user(program).expect("Cannot allocate boot process"));
         }
     }
     for (index, &entry) in entries.iter().enumerate() {
-        queue.push_back(Thread::new(ExceptionFrame::new(entry, index + 1), None));
+        queue.push_back(Thread::new(ExceptionFrame::new(entry, index + 1), None).expect("Cannot allocate kernel thread"));
     }
+}
+
+// The boot thread must release the lock before the timer can preempt it.
+fn with_queue<R>(f: impl FnOnce(&mut VecDeque<Thread>) -> R) -> R {
+    let mask: u64;
+    unsafe { asm!("mrs {}, daif", "msr daifset, #2", out(reg) mask, options(nostack)) };
+    let result = f(&mut RUN_QUEUE.lock());
+    unsafe { asm!("msr daif, {}", in(reg) mask, options(nostack)) };
+    result
+}
+
+/// Wait for the foreground processes before returning control of UART to the shell.
+pub fn wait_for_users() {
+    while with_queue(|queue| queue.iter().any(|thread| thread.process.is_some())) {
+        unsafe { asm!("wfi", options(nostack)) };
+    }
+    // We are back on the boot stack. Reclaim the last user thread here
+    // so the timer never interrupts an allocation and takes the same lock.
+    RETIRED.lock().take();
+}
+
+pub fn run(program: &Program<'_>) -> Result<(), &'static str> {
+    let thread = Thread::user(program).ok_or("Not enough memory")?;
+    with_queue(|queue| queue.push_back(thread));
+    wait_for_users();
+    Ok(())
 }
 
 pub fn process_id() -> usize {
@@ -84,7 +118,6 @@ pub fn exit() -> usize {
 
 /// Save the interrupted thread and return the frame to restore on this IRQ.
 pub fn switch(sp: usize) -> usize {
-    RETIRED.lock().take();
     let mut queue = RUN_QUEUE.lock();
     let current = queue.front_mut().unwrap();
     if let Some(stack) = &current.stack {

@@ -204,8 +204,8 @@ args = [
 
 [tasks.test-rpi4]
 dependencies = [ "image-rpi4" ]
-command = "sh"
-args = [ "os/kernel_aarch64/tests/boot.sh", "${AARCH64_KERNEL_IMAGE}", "${AARCH64_INITRD}" ]
+command = "python3"
+args = [ "os/kernel_aarch64/tests/boot.py", "${AARCH64_KERNEL_IMAGE}", "${AARCH64_INITRD}" ]
 
 [tasks.compile-rpi4]
 command = "cargo"
@@ -220,8 +220,10 @@ HOST="$(rustc -vV | sed -n 's/^host: //p')"
 OBJCOPY="${SYSROOT}/lib/rustlib/${HOST}/bin/llvm-objcopy"
 STAGE="${AARCH64_BUILD_DIRECTORY}/initrd"
 mkdir -p "$STAGE/bin"
-"$OBJCOPY" --strip-all "${AARCH64_BUILD_DIRECTORY}/hello_aarch64" "$STAGE/bin/hello"
-"${TAR}" -cf "${AARCH64_INITRD}" -C "$STAGE" bin/hello
+for app in hello uptime; do
+    "$OBJCOPY" --strip-all "${AARCH64_BUILD_DIRECTORY}/${app}_aarch64" "$STAGE/bin/$app"
+done
+"${TAR}" -cf "${AARCH64_INITRD}" -C "$STAGE" bin/hello bin/uptime
 "$OBJCOPY" -O binary "${AARCH64_BUILD_DIRECTORY}/kernel_aarch64" "${AARCH64_KERNEL_IMAGE}"
 '''
 dependencies = [ "compile-rpi4" ]

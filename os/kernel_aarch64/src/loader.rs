@@ -21,9 +21,11 @@ pub struct Segment<'a> {
 }
 
 impl<'a> Program<'a> {
-    pub fn load(archive: &'a [u8]) -> Result<Self, &'static str> {
-        let tar = TarArchiveRef::new(archive).map_err(|_| "invalid TAR archive")?;
-        let file = tar.entries().find(|f| f.filename().as_str() == Ok("bin/hello")).ok_or("missing executable")?;
+    pub fn load(archive: &TarArchiveRef<'a>, name: &str) -> Result<Self, &'static str> {
+        let file = archive
+            .entries()
+            .find(|f| f.filename().as_str().ok().and_then(|path| path.strip_prefix("bin/")) == Some(name))
+            .ok_or("missing executable")?;
         Self::parse(file.data())
     }
 

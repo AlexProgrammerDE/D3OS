@@ -158,9 +158,9 @@ pub struct AddressSpace {
 }
 
 impl AddressSpace {
-    pub fn new(program: &crate::loader::Program<'_>) -> Self {
+    pub fn new(program: &crate::loader::Program<'_>) -> Option<Self> {
         let count = 3 + STACK_PAGES + program.image_pages();
-        let pages = crate::frames::allocate(count).expect("Cannot allocate EL0 address space");
+        let pages = crate::frames::allocate(count)?;
         let root = pages.address();
         let middle = root + PAGE;
         let leaf = middle + PAGE;
@@ -201,7 +201,7 @@ impl AddressSpace {
             }
             asm!("dsb ish", "ic iallu", "dsb ish", "isb", options(nostack));
         }
-        Self { pages }
+        Some(Self { pages })
     }
 }
 

@@ -60,22 +60,26 @@ cargo make --no-workspace image
 
 ## Raspberry Pi 4 (aarch64, early work)
 
-The port to the Raspberry Pi 4 lives in `os/kernel_aarch64`. The kernel starts on core 0 and runs at exception level 1 (EL1). The timer interrupts the CPU 30 times per second. Each interrupt switches to the next kernel thread in round-robin order. Two workers each have a 64 KiB stack and keep their own counters. The boot thread reports both counters over the serial console about once per second.
+The port to the Raspberry Pi 4 lives in `os/kernel_aarch64`. The kernel starts on core 0 and runs at exception level 1 (EL1). The timer interrupts the CPU 30 times per second. Each interrupt switches to the next kernel thread in round-robin order. Two workers each have a 64 KiB stack and keep their own counters. The boot thread runs a serial shell.
 
 To build it and run it in QEMU, install `qemu-system-aarch64` (on Debian/Ubuntu: `qemu-system-arm`) and execute:
 ```bash
 cargo make --no-workspace qemu-rpi4
 ```
 
+Wait for the `d3os> ` prompt before you type. Use `help` to list commands and `threads` to check the timer and both worker counters. Use `ls` to list programs in the initial RAM disk. Type `hello` or `run uptime` to start a program. The prompt returns when the program exits.
+
+The shell polls UART0 and accepts up to 128 printable ASCII characters per line. Use Backspace to correct a typo. Programs run one at a time without arguments.
+
 The kernel enables the memory management unit (MMU) and both instruction and data caches. It maps kernel memory and device registers at their physical addresses. Code and constants are read-only. A guard page below the stack blocks access.
 
 The kernel reads the RAM layout from the firmware device tree or from QEMU boot tags (ATAGs). It uses only complete, unreserved 2 MiB blocks in the first GiB of RAM. The page allocator supplies 4 KiB pages and reserves 1 MiB for the kernel heap.
 
-The build compiles the Rust application in `os/application/hello_aarch64` separately. It packs the executable as `bin/hello` in an uncompressed TAR archive. QEMU passes the archive to the kernel with `-initrd`. The loader accepts static, little-endian AArch64 ELF executables with separate pages for code, constants, and writable data.
+The build compiles two Rust programs in `os/application/hello_aarch64`. It packs `bin/hello` and `bin/uptime` in an uncompressed TAR archive. QEMU passes the archive to the kernel with `-initrd`. The loader accepts static, little-endian AArch64 ELF executables with separate pages for code, constants, and writable data.
 
-At startup, the kernel runs two copies of `bin/hello` at EL0. Each process has private page tables, data, and a 64 KiB stack. The program uses the D3OS `syscall` library. The kernel supports `ProcessId`, `GetSystemTime`, `TerminalWriteOutput`, and `ProcessExit`. If the archive is missing or the executable is invalid, only the kernel threads run.
+At startup, the kernel runs two copies of `bin/hello` at EL0. Each process has private page tables, data, and a 64 KiB stack. The program uses the D3OS `syscall` library. The kernel supports `ProcessId`, `GetSystemTime`, `TerminalWriteOutput`, and `ProcessExit`. If the archive is missing, the shell still accepts built-in commands. If one executable is invalid, you can still run the other.
 
-Install GNU `timeout` and the device tree compiler (`dtc`) to run the QEMU test. It checks both boot paths, memory protection, process isolation, and scheduling. It also checks that the kernel rejects an invalid entry point.
+Install Python 3 and the device tree compiler (`dtc`) to run the QEMU test. It checks both boot paths, memory protection, process isolation, and scheduling. It sends commands over UART and checks the responses after repeated launches, an invalid entry point, and a boot without an archive.
 ```bash
 cargo make --no-workspace test-rpi4
 ```
@@ -93,7 +97,7 @@ initramfs initrd-rpi4.tar 0x08000000
 enable_uart=1
 dtoverlay=disable-bt
 ```
-The output appears on UART0 (GPIO14 TXD on pin 8, GPIO15 RXD on pin 10) at 115200 baud.
+The shell uses UART0 (GPIO14 TXD on pin 8, GPIO15 RXD on pin 10) at 115200 baud.
 
 ## Debugging 
 

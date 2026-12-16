@@ -13,6 +13,7 @@ mod loader;
 mod memory;
 mod mmu;
 mod scheduler;
+mod shell;
 mod timer;
 mod user;
 
@@ -38,44 +39,29 @@ extern "C" fn kernel_main(boot_data: usize) -> ! {
     frames::verify();
     let _ = writeln!(uart, "Kernel heap at {heap:#x}");
 
-    let program = map.initrd.as_ref().and_then(|range| {
+    let archive = map.initrd.as_ref().and_then(|range| {
         // The boot mapping keeps the reserved archive read-only.
         let archive = unsafe { core::slice::from_raw_parts(range.start as *const u8, range.len()) };
-        match loader::Program::load(archive) {
-            Ok(program) => {
-                let _ = writeln!(uart, "Loaded bin/hello from initrd at entry {:#x}", program.entry);
-                Some(program)
-            }
-            Err(reason) => {
-                let _ = writeln!(uart, "Cannot load bin/hello: {reason}");
-                None
-            }
+        tar_no_std::TarArchiveRef::new(archive).ok()
+    });
+    let program = archive.as_ref().and_then(|archive| match loader::Program::load(archive, "hello") {
+        Ok(program) => {
+            let _ = writeln!(uart, "Loaded bin/hello from initrd at entry {:#x}", program.entry);
+            Some(program)
+        }
+        Err(reason) => {
+            let _ = writeln!(uart, "Cannot load bin/hello: {reason}");
+            None
         }
     });
-    if map.initrd.is_none() {
-        let _ = writeln!(uart, "No initrd, starting kernel threads only");
+    if archive.is_none() {
+        let _ = writeln!(uart, "Missing or invalid initrd");
     }
     unsafe { scheduler::init(program.as_ref(), &[worker as extern "C" fn(usize) -> !; WORKERS.len()]) };
     drop(program);
     timer::start();
-    let mut last_report = 0;
-    loop {
-        unsafe { core::arch::asm!("wfi", options(nostack)) };
-        let tick = timer::ticks();
-        if tick - last_report >= timer::HZ {
-            last_report = tick;
-            let _ = writeln!(uart, "Timer tick: {tick}");
-            for (index, progress) in WORKERS.iter().enumerate() {
-                let _ = writeln!(
-                    uart,
-                    "Thread {}: {} runs, last tick {}",
-                    index + 1,
-                    progress.runs.load(Relaxed),
-                    progress.tick.load(Relaxed)
-                );
-            }
-        }
-    }
+    scheduler::wait_for_users();
+    shell::run(uart, archive.as_ref())
 }
 
 struct Progress {

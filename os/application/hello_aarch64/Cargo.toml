@@ -11,3 +11,9 @@ bench = false
 
 [dependencies]
 syscall = { path = "../../library/syscall" }
+
+[[bin]]
+name = "uptime_aarch64"
+path = "src/uptime.rs"
+test = false
+bench = false
