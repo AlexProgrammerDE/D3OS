@@ -70,7 +70,7 @@ pub unsafe fn enable(map: &MemoryMap) {
             }
         }
 
-        for addr in [GPIO_BASE, UART0_BASE, gic::DISTRIBUTOR, gic::CPU] {
+        for addr in [GPIO_BASE, UART0_BASE, crate::sd::BASE, gic::DISTRIBUTOR, gic::CPU] {
             let base = addr & !(BLOCK - 1);
             HIGH.0[base / BLOCK % 512] = base as u64 | BLOCK_ENTRY | ACCESSED | DEVICE | PXN | UXN;
         }

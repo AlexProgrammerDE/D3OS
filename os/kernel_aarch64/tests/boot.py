@@ -1,5 +1,6 @@
 """Drive the Pi serial console and check each response before sending more input."""
 
+import hashlib
 import os
 import re
 import select
@@ -79,7 +80,10 @@ def check_boot(vm, source, heap):
     assert f"Kernel heap at {heap}\n" in boot
     assert re.search(r"Loaded bin/hello from initrd at entry 0x[0-9a-f]+\n", boot)
     assert boot.count(hello) == boot.count("EL0 process") == 2
-    assert f"{hello}\nEL0 process 1 exited\n{hello}\nEL0 process 2 exited\n" in boot
+    # Both processes must finish before the shell starts. A timer interrupt
+    # can switch between their greeting and exit syscalls.
+    for pid in (1, 2):
+        assert boot.index(hello) < boot.index(f"EL0 process {pid} exited\n") < boot.index("D3OS shell")
 
     assert "D3OS shell (PID 3)" in boot
     assert exchange(vm, b"ps\r") == "ps\nPID  Process\n3    shell\n"
@@ -167,6 +171,58 @@ def no_archive(vm):
     assert "Thread 2:" in exchange(vm, b"threads\r")
 
 
+def sd_files(directory):
+    card = Path(directory) / "sd.img"
+    drive = ("-drive", f"if=sd,format=raw,file={card}")
+    # mkfs.fat -C only creates new images. Never pass it a host device.
+    subprocess.run(["mkfs.fat", "-C", "-F", "32", "-n", "D3OSDATA", card, "65536"], check=True)
+    seed = Path(directory) / "seed.txt"
+    seed.write_bytes(b"a" * 510 + b"12345678" + b"b" * 600 + b"\n")
+    subprocess.run(["mcopy", "-i", card, seed, "::/seed.txt"], check=True)
+
+    def first_boot(vm):
+        assert "FAT32 mounted at /sd" in exchange(vm)
+        assert "sd/\n" in exchange(vm, b"ls /\r")
+        assert "Invalid path" in exchange(vm, b"cat /sd/../etc/motd\r")
+        assert exchange(vm, b"mkdir /sd/demo\r") == "mkdir /sd/demo\n"
+        assert exchange(vm, b"write /sd/demo/note.txt Hello world\r") == "write /sd/demo/note.txt Hello world\n"
+        assert exchange(vm, b"seek /sd/seed.txt 510 ABCDEFGH\r") == "seek /sd/seed.txt 510 ABCDEFGH\n"
+        assert "Directory not empty" in exchange(vm, b"rm /sd/demo\r")
+        assert "note.txt" in exchange(vm, b"ls /sd/demo\r")
+
+    def second_boot(vm):
+        assert "FAT32 mounted at /sd" in exchange(vm)
+        assert exchange(vm, b"cat /sd/demo/note.txt\r") == "cat /sd/demo/note.txt\nHello world\n"
+        assert exchange(vm, b"cat /sd/seed.txt\r") == "cat /sd/seed.txt\n" + expected.decode()
+        assert exchange(vm, b"write /sd/demo/note.txt ok\r") == "write /sd/demo/note.txt ok\n"
+        assert exchange(vm, b"cat /sd/demo/note.txt\r") == "cat /sd/demo/note.txt\nok\n"
+        assert exchange(vm, b"rm /sd/demo/note.txt\r") == "rm /sd/demo/note.txt\n"
+        assert exchange(vm, b"rm /sd/demo\r") == "rm /sd/demo\n"
+
+    test(first_boot, "-initrd", initrd, *drive)
+    expected = seed.read_bytes().replace(b"12345678", b"ABCDEFGH")
+    assert subprocess.check_output(["mtype", "-i", card, "::/seed.txt"]) == expected
+    assert subprocess.check_output(["mtype", "-i", card, "::/demo/note.txt"]) == b"Hello world\n"
+    subprocess.run(["fsck.fat", "-n", card], check=True)
+    test(second_boot, *drive)
+    subprocess.run(["fsck.fat", "-n", card], check=True)
+
+    def other_volume(vm):
+        assert "FAT32 mounted" not in exchange(vm)
+        assert "No such file" in exchange(vm, b"write /sd/unwanted.txt x\r")
+        assert "sd/" not in exchange(vm, b"ls /\r")
+
+    other = Path(directory) / "other.img"
+    subprocess.run(["mkfs.fat", "-C", "-F", "32", "-n", "OTHER", other, "65536"], check=True)
+    def checksum():
+        with other.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").digest()
+
+    before = checksum()
+    test(other_volume, "-initrd", initrd, "-drive", f"if=sd,format=raw,file={other}")
+    assert checksum() == before
+
+
 with tempfile.TemporaryDirectory(dir="target") as directory:
     dtb = Path(directory) / "memory.dtb"
     subprocess.run(["dtc", "-I", "dts", "-O", "dtb", "-o", dtb,
@@ -191,3 +247,4 @@ with tempfile.TemporaryDirectory(dir="target") as directory:
     bad.write_bytes(data)
     test(child_fault, "-initrd", bad)
     test(no_archive)
+    sd_files(directory)

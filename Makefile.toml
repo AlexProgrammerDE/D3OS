@@ -202,6 +202,18 @@ args = [
     "-serial", "stdio",
 ]
 
+[tasks.qemu-rpi4-sd]
+dependencies = [ "image-rpi4" ]
+script = '''
+set -eu
+SD_IMAGE="target/rpi4-sd.img"
+if [ ! -e "$SD_IMAGE" ]; then
+    mkfs.fat -C -F 32 -n D3OSDATA "$SD_IMAGE" 65536
+fi
+exec qemu-system-aarch64 -machine raspi4b -kernel "${AARCH64_KERNEL_IMAGE}" \
+    -initrd "${AARCH64_INITRD}" -drive "if=sd,format=raw,file=$SD_IMAGE" -display none -serial stdio
+'''
+
 [tasks.test-rpi4]
 dependencies = [ "image-rpi4" ]
 command = "python3"

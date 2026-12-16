@@ -87,6 +87,18 @@ rm /tmp/demo
 
 The example prints `Hello D3OS!`. The `write` command replaces the file contents and adds a newline. The `seek` command counts bytes from zero. With text, it overwrites bytes at that position. Without text, it prints the rest of the file. Use `rm` for closed files and empty directories.
 
+For persistent storage in QEMU, install `dosfstools` and run the following task.
+
+```bash
+cargo make --no-workspace qemu-rpi4-sd
+```
+
+On the first run, the task creates a 64 MiB FAT32 image at `target/rpi4-sd.img`. Later runs reuse it. Back up this image before you run `cargo clean`. The standard `qemu-rpi4` task starts without an SD image.
+
+At the prompt, type `write /sd/note.txt Hello D3OS`. Wait for the prompt to return before you stop QEMU. Run the same task again and type `cat /sd/note.txt` to read the saved text.
+
+The SD driver targets the QEMU `raspi4b` controller. It accepts a dedicated FAT32 volume with the boot sector at sector zero, 512-byte sectors and the label `D3OSDATA`. The kernel never formats the disk. Use ASCII paths with up to four components below `/sd`. A write must start at or before the end of the file. Close all SD handles before you remove an SD file or directory. This setup has only been tested in QEMU.
+
 Each process can open up to eight files or directories. Each handle has its own position. The shell uses `Open`, `Read`, `Write`, `Seek`, `Readdir`, `Close`, `MkDir`, `Touch`, and `Unlink`. A read returns zero bytes at the end of a file.
 
 The shell reads UART0 through `TerminalReadInput` in raw mode. If no byte is ready, the shell yields its time slice. It accepts up to 128 printable ASCII characters per line. Use Backspace to correct a typo. Programs run one at a time without arguments.
@@ -99,7 +111,7 @@ The build compiles three Rust programs in `os/application/hello_aarch64`. The `c
 
 At startup, the kernel runs two copies of `bin/hello` at EL0. Each process has private page tables, data, and a 64 KiB stack. After both processes exit, the shell uses `ProcessExecuteBinary` to start a child and `ThreadJoin` to wait for it. Each process has one thread. If the archive is missing, the shell still accepts built-in commands. If one executable is invalid, you can still run the other.
 
-Install Python 3 and the device tree compiler (`dtc`) to run the QEMU test. It checks both boot paths, memory protection, process isolation, and scheduling. It checks directory listings, file reads across buffer boundaries, independent file positions, shell restarts, and recovery after a child process faults. It also tests an invalid entry point and a boot without an archive.
+Install Python 3.11 or later, the device tree compiler (`dtc`), `dosfstools`, and `mtools` to run the QEMU test. It checks both boot paths, memory protection, process isolation, and scheduling. It checks directory listings, file reads across buffer boundaries, independent file positions, shell restarts, and recovery after a child process faults. It also tests an invalid entry point and a boot without an archive. The SD tests start QEMU twice with a temporary image, compare file contents with `mtype`, and check the volume with `fsck.fat`. They verify that a volume with a different label stays unchanged.
 ```bash
 cargo make --no-workspace test-rpi4
 ```

@@ -13,9 +13,11 @@ mod loader;
 mod memory;
 mod mmu;
 mod scheduler;
+mod sd;
 mod timer;
 mod user;
 mod vfs;
+mod volume;
 
 use bcm2711::Uart;
 use core::fmt::Write;
@@ -44,7 +46,11 @@ extern "C" fn kernel_main(boot_data: usize) -> ! {
         let archive = unsafe { core::slice::from_raw_parts(range.start as *const u8, range.len()) };
         tar_no_std::TarArchiveRef::new(archive).ok()
     });
-    let program = if vfs::mount(archive) {
+    let sd = volume::mount();
+    if sd {
+        let _ = writeln!(uart, "FAT32 mounted at /sd");
+    }
+    let program = if vfs::mount(archive, sd) {
         match vfs::binary("hello").map_err(|_| "missing executable").and_then(loader::Program::parse) {
             Ok(program) => {
                 let _ = writeln!(uart, "Loaded bin/hello from initrd at entry {:#x}", program.entry);

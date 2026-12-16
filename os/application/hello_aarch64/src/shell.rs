@@ -197,7 +197,7 @@ fn file_error(uart: &mut Console, path: &str, error: Errno) {
         Errno::EEXIST => "Already exists",
         Errno::ENOTEMPTY => "Directory not empty",
         Errno::EBUSY => "File is in use",
-        Errno::ENOMEM => "RAM file system limit reached",
+        Errno::ENOMEM => "Storage limit reached",
         _ => "File operation failed",
     };
     let _ = writeln!(uart, "{path}: {message}");
@@ -217,7 +217,7 @@ fn execute(uart: &mut Console, command: &str) {
         "help" => {
             let _ = writeln!(uart, "help  ls [DIR]  cat FILE  ps  threads  echo TEXT  run NAME  exit");
             let _ = writeln!(uart, "mkdir DIR  touch FILE  write FILE TEXT  seek FILE OFFSET [TEXT]  rm PATH");
-            let _ = writeln!(uart, "Use /tmp for writable files.");
+            let _ = writeln!(uart, "Use /tmp for temporary files and /sd for a mounted FAT32 volume.");
             let _ = writeln!(uart, "You can also type a program name from ls.");
         }
         "threads" => report(uart, WorkerStatus),
