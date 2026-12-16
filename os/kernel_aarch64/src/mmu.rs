@@ -70,7 +70,14 @@ pub unsafe fn enable(map: &MemoryMap) {
             }
         }
 
+        if map.pcie {
+            use crate::memory::DMA;
+            LOW.0[DMA / BLOCK] = DMA as u64 | BLOCK_ENTRY | ACCESSED | INNER_SHAREABLE | PXN | UXN | (2 << 2);
+            // Identity mapping for the PCIe outbound window at 24 GiB.
+            ROOT.0[24] = bcm2711_hal::pcie::OUTBOUND_CPU | BLOCK_ENTRY | ACCESSED | DEVICE | PXN | UXN;
+        }
         for addr in [
+            0xfd50_0000, // PCIe root complex
             GPIO_BASE,
             0xfe00_b880, // VideoCore mailbox
             UART0_BASE,
@@ -86,8 +93,8 @@ pub unsafe fn enable(map: &MemoryMap) {
 
     // MAIR index 0 is normal write-back memory, index 1 is Device-nGnRnE.
     // Use 4 KiB pages, inner-shareable write-back walks and disable TTBR1.
-    const MAIR: u64 = 0xff;
-    const TCR: u64 = 32 | (1 << 8) | (1 << 10) | (3 << 12) | (32 << 16) | (1 << 23) | (2 << 30);
+    const MAIR: u64 = 0x44_00_ff; // Index 2 is normal non-cacheable DMA memory.
+    const TCR: u64 = 28 | (1 << 32) | (1 << 8) | (1 << 10) | (3 << 12) | (32 << 16) | (1 << 23) | (2 << 30);
     const MMU_AND_CACHES: u64 = 1 | (1 << 2) | (1 << 12);
     let control: u64;
     unsafe {
@@ -180,6 +187,7 @@ impl AddressSpace {
             let table = &mut *(root as *mut Table);
             table.0[0] = ROOT.0[0];
             table.0[3] = ROOT.0[3];
+            table.0[24] = ROOT.0[24];
             table.0[1] = middle as u64 | TABLE_OR_PAGE;
             (*(middle as *mut Table)).0[0] = leaf as u64 | TABLE_OR_PAGE;
             let entries = &mut *(leaf as *mut Table);

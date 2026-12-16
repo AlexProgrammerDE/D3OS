@@ -244,13 +244,14 @@ fn execute(uart: &mut Console, command: &str) {
         "help" => {
             let _ = writeln!(
                 uart,
-                "help  board  gpio PIN [in|low|high]  ls [DIR]  cat FILE  ps  threads  echo TEXT  run NAME  exit"
+                "help  usb  board  gpio PIN [in|low|high]  ls [DIR]  cat FILE  ps  threads  echo TEXT  run NAME  exit"
             );
             let _ = writeln!(uart, "mkdir DIR  touch FILE  write FILE TEXT  seek FILE OFFSET [TEXT]  rm PATH");
             let _ = writeln!(uart, "Use /tmp for temporary files and /sd for a mounted FAT32 volume.");
             let _ = writeln!(uart, "You can also type a program name from ls.");
         }
         "board" => report(uart, BoardStatus),
+        "usb" => report(uart, UsbStatus),
         "threads" => report(uart, WorkerStatus),
         "ps" => report(uart, ProcessStatus),
         "exit" => {

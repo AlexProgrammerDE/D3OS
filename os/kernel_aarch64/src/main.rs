@@ -16,6 +16,7 @@ mod mmu;
 mod scheduler;
 mod sd;
 mod timer;
+mod usb;
 mod user;
 mod vfs;
 mod volume;
@@ -54,6 +55,16 @@ extern "C" fn kernel_main(boot_data: usize) -> ! {
     }
     let _ = writeln!(uart, "Kernel heap at {heap:#x}");
 
+    if map.pcie {
+        match usb::init() {
+            Ok(()) => {
+                let _ = writeln!(uart, "{}", usb::status());
+            }
+            Err(reason) => {
+                let _ = writeln!(uart, "USB: {reason}");
+            }
+        }
+    }
     let archive = map.initrd.as_ref().and_then(|range| {
         // The boot mapping keeps the reserved archive read-only.
         let archive = unsafe { core::slice::from_raw_parts(range.start as *const u8, range.len()) };

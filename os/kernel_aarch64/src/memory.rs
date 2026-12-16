@@ -9,6 +9,7 @@ pub const BLOCKS: usize = 512;
 
 pub struct MemoryMap {
     pub pi4b: bool,
+    pub pcie: bool,
     pub sd_host: Option<crate::sd::Host>,
     pub source: &'static str,
     pub ram_bytes: usize,
@@ -50,6 +51,15 @@ fn compact_fdt(blob: &mut [u8]) {
     blob[36..40].copy_from_slice(&(write as u32).to_be_bytes());
 }
 
+pub const DMA: usize = 0x0200_0000;
+
+fn enabled(tree: &Fdt<'_>, compatible: &str) -> bool {
+    tree.all_nodes().any(|node| {
+        node.compatible().is_some_and(|ids| ids.all().any(|id| id == compatible))
+            && matches!(node.property("status").and_then(|p| p.as_str()), None | Some("okay" | "ok"))
+    })
+}
+
 impl MemoryMap {
     /// # Safety
     /// The firmware must supply an exclusively owned FDT in writable RAM or a terminated ATAG list
@@ -58,6 +68,7 @@ impl MemoryMap {
         assert!(addr != 0 && addr.is_multiple_of(4), "Missing or misaligned boot data");
         let mut map = Self {
             pi4b: false,
+            pcie: false,
             sd_host: Some(crate::sd::Host::Legacy),
             source: "ATAG",
             ram_bytes: 0,
@@ -104,6 +115,10 @@ impl MemoryMap {
             assert!(range.start >= BLOCK && range.end <= BLOCKS * BLOCK && !range.is_empty(), "Invalid initrd range");
             map.reserve(range.start, range.len());
         }
+        if map.pcie {
+            map.pcie = map.usable[DMA / BLOCK];
+            map.reserve(DMA, BLOCK);
+        }
         // The linker keeps the image, tables and boot stack in block zero.
         map.usable[0] = false;
         assert!(map.blocks().next().is_some(), "No usable low RAM");
@@ -114,6 +129,7 @@ impl MemoryMap {
         self.sd_host = crate::sd::Host::from_tree(&tree);
         let root = tree.find_node("/").expect("Missing root");
         self.pi4b = root.compatible().is_some_and(|ids| ids.all().any(|id| id == "raspberrypi,4-model-b"));
+        self.pcie = self.pi4b && enabled(&tree, "brcm,bcm2711-pcie");
         for node in root.children() {
             if node.name.split('@').next() == Some("memory") && node.property("status").and_then(|p| p.as_str()) != Some("disabled") {
                 for region in node.reg().expect("Missing memory reg") {

@@ -40,6 +40,10 @@ SECTIONS {
 
     ASSERT(__boot_stack_top <= 0x200000, "Kernel exceeds the first 2 MiB page table")
 
+    /* The controller follows physical pointers into uncached RAM. */
+    .dma 0x02000000 (NOLOAD) : { *(.dma .dma.*) }
+    ASSERT(SIZEOF(.dma) <= 0x200000, "DMA buffers exceed reserved block")
+
     /DISCARD/ : {
         *(.comment)
         *(.note .note.*)
