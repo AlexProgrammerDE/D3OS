@@ -33,6 +33,12 @@ extern "C" fn kernel_main(boot_data: usize) -> ! {
     let map = unsafe { memory::MemoryMap::read(boot_data) };
     let _ = writeln!(uart, "RAM ({}): {} MiB", map.source, map.ram_bytes >> 20);
 
+    if map.pi4b {
+        let _ = writeln!(uart, "Board: Raspberry Pi 4B (FDT)");
+    }
+    if let Some(range) = &map.initrd {
+        let _ = writeln!(uart, "Initrd: {:#x}..{:#x}", range.start, range.end);
+    }
     // Only core 0 runs here, with interrupts masked and translation off.
     unsafe { mmu::enable(&map) };
     let _ = writeln!(uart, "MMU and caches enabled, page permissions verified");
@@ -52,6 +58,10 @@ extern "C" fn kernel_main(boot_data: usize) -> ! {
     });
     if let Some(start) = sd {
         let _ = writeln!(uart, "FAT32 mounted at /sd (LBA {start})");
+    } else if map.sd_host.is_none() {
+        let _ = writeln!(uart, "SD disabled by device tree");
+    } else {
+        let _ = writeln!(uart, "No usable D3OSDATA volume");
     }
     let program = if vfs::mount(archive, sd.is_some()) {
         match vfs::binary("hello").map_err(|_| "missing executable").and_then(loader::Program::parse) {

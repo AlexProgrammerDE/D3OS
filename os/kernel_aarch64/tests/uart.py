@@ -55,6 +55,9 @@ def read_prompt(fd, timeout, stage):
 
 def check_boot(fd, timeout=60, expected_lba=None):
     boot = read_prompt(fd, timeout, "boot")
+    if "Board: Raspberry Pi 4B (FDT)" in boot and expected_lba is None:
+        if not re.search(r"^Initrd: 0x8000000\.\.", boot, re.MULTILINE):
+            print("The firmware loaded the initrd outside the default address. Check config.txt.")
     for marker in ("D3OS aarch64: booted on Raspberry Pi 4", "Exception level: EL1",
                    "RAM (FDT):", "MMU and caches enabled, page permissions verified",
                    "SD host: Emmc2",

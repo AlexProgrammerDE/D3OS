@@ -8,6 +8,7 @@ pub const BLOCK: usize = 512 * PAGE;
 pub const BLOCKS: usize = 512;
 
 pub struct MemoryMap {
+    pub pi4b: bool,
     pub sd_host: Option<crate::sd::Host>,
     pub source: &'static str,
     pub ram_bytes: usize,
@@ -56,6 +57,7 @@ impl MemoryMap {
     pub unsafe fn read(addr: usize) -> Self {
         assert!(addr != 0 && addr.is_multiple_of(4), "Missing or misaligned boot data");
         let mut map = Self {
+            pi4b: false,
             sd_host: Some(crate::sd::Host::Legacy),
             source: "ATAG",
             ram_bytes: 0,
@@ -111,6 +113,7 @@ impl MemoryMap {
     fn read_fdt(&mut self, tree: Fdt<'_>) {
         self.sd_host = crate::sd::Host::from_tree(&tree);
         let root = tree.find_node("/").expect("Missing root");
+        self.pi4b = root.compatible().is_some_and(|ids| ids.all().any(|id| id == "raspberrypi,4-model-b"));
         for node in root.children() {
             if node.name.split('@').next() == Some("memory") && node.property("status").and_then(|p| p.as_str()) != Some("disabled") {
                 for region in node.reg().expect("Missing memory reg") {
