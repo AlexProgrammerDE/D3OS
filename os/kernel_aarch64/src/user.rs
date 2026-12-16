@@ -3,10 +3,73 @@
 use crate::bcm2711::Uart;
 use crate::exceptions::ExceptionFrame;
 use crate::mmu::user_access;
-use crate::{scheduler, timer};
+use crate::{WORKERS, loader, scheduler, timer};
+use alloc::string::String;
 use core::fmt::Write;
+use core::sync::atomic::Ordering::Relaxed;
 use syscall::SystemCall;
 use syscall::return_vals::Errno;
+use syscall::return_vals::{SyscallResult, convert_syscall_result_to_ret_code};
+use tar_no_std::TarArchiveRef;
+
+static ARCHIVE: spin::Once<Option<TarArchiveRef<'static>>> = spin::Once::new();
+
+pub fn set_archive(archive: Option<TarArchiveRef<'static>>) {
+    ARCHIVE.call_once(|| archive);
+}
+
+fn archive() -> Result<&'static TarArchiveRef<'static>, Errno> {
+    ARCHIVE.get().and_then(Option::as_ref).ok_or(Errno::ENOHANDLES)
+}
+
+fn execute(address: usize, length: usize) -> SyscallResult {
+    if !(1..=128).contains(&length) || !user_access(address, length, false) {
+        return Err(Errno::EINVAL);
+    }
+    let bytes = unsafe { core::slice::from_raw_parts(address as *const u8, length) };
+    let name = core::str::from_utf8(bytes).map_err(|_| Errno::EBADSTR)?;
+    if name.contains(['/', '\0']) {
+        return Err(Errno::EINVAL);
+    }
+    let bytes = loader::binary(archive()?, name).ok_or(Errno::ENOENT)?;
+    let program = loader::Program::parse(bytes).map_err(|_| Errno::EINVAL)?;
+    scheduler::spawn(&program)
+}
+
+fn report(call: u64, address: usize, capacity: usize) -> SyscallResult {
+    if capacity > 4096 || !user_access(address, capacity, true) {
+        return Err(Errno::EINVAL);
+    }
+    let mut text = String::new();
+    if call == SystemCall::InitrdList as u64 {
+        for entry in archive()?.entries() {
+            if let Some(name) = entry.filename().as_str().ok().and_then(|path| path.strip_prefix("bin/")) {
+                if text.len() + name.len() + 1 > capacity {
+                    return Err(Errno::ENOMEM);
+                }
+                let _ = writeln!(text, "{name}");
+            }
+        }
+    } else if call == SystemCall::WorkerStatus as u64 {
+        let _ = writeln!(text, "Timer tick: {}", timer::ticks());
+        for (index, progress) in WORKERS.iter().enumerate() {
+            let _ = writeln!(
+                text,
+                "Thread {}: {} runs, last tick {}",
+                index + 1,
+                progress.runs.load(Relaxed),
+                progress.tick.load(Relaxed)
+            );
+        }
+    } else {
+        text = scheduler::status();
+    }
+    if text.len() > capacity {
+        return Err(Errno::EINVAL);
+    }
+    unsafe { core::ptr::copy_nonoverlapping(text.as_ptr(), address as *mut u8, text.len()) };
+    Ok(text.len())
+}
 
 fn process_id(destination: usize) -> isize {
     // ProcessId writes a u128 into the caller's writable memory.
@@ -36,10 +99,34 @@ extern "C" fn handle_user_sync(frame: &mut ExceptionFrame, esr: u64) -> usize {
         let _ = writeln!(Uart::get(), "EL0 fault in process {}: ESR={esr:#x}", scheduler::process_id());
         return scheduler::exit();
     }
+    let [a, b, mode] = [frame.x[0] as usize, frame.x[1] as usize, frame.x[2] as usize];
     let result = match frame.x[8] {
-        n if n == SystemCall::ProcessId as u64 => process_id(frame.x[0] as usize),
+        n if n == SystemCall::TerminalReadInput as u64 => {
+            // Raw mode. Yield the current slice if the UART FIFO is empty.
+            if mode != 2 || b == 0 || !user_access(a, 1, true) {
+                Errno::EINVAL as isize
+            } else {
+                match Uart::get().read_byte() {
+                    Some(Ok(byte)) => {
+                        unsafe { (a as *mut u8).write(byte) };
+                        1
+                    }
+                    Some(Err(())) => Errno::EBADSTR as isize,
+                    None => {
+                        frame.x[0] = Errno::EAGAIN as u64;
+                        return scheduler::switch(frame as *mut ExceptionFrame as usize);
+                    }
+                }
+            }
+        }
+        n if n == SystemCall::ProcessExecuteBinary as u64 => convert_syscall_result_to_ret_code(execute(a, b)),
+        n if n == SystemCall::ThreadJoin as u64 => return scheduler::join(frame, a),
+        n if n == SystemCall::InitrdList as u64 || n == SystemCall::WorkerStatus as u64 || n == SystemCall::ProcessStatus as u64 => {
+            convert_syscall_result_to_ret_code(report(n, a, b))
+        }
+        n if n == SystemCall::ProcessId as u64 => process_id(a),
         n if n == SystemCall::GetSystemTime as u64 => (timer::ticks() * 1000 / timer::HZ) as isize,
-        n if n == SystemCall::TerminalWriteOutput as u64 => write(frame.x[0] as usize, frame.x[1] as usize),
+        n if n == SystemCall::TerminalWriteOutput as u64 => write(a, b),
         n if n == SystemCall::ProcessExit as u64 => {
             let _ = writeln!(Uart::get(), "EL0 process {} exited", scheduler::process_id());
             return scheduler::exit();

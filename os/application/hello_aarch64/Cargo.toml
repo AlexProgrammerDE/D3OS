@@ -17,3 +17,9 @@ name = "uptime_aarch64"
 path = "src/uptime.rs"
 test = false
 bench = false
+
+[[bin]]
+name = "shell_aarch64"
+path = "src/shell.rs"
+test = false
+bench = false

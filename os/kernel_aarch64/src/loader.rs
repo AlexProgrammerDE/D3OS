@@ -20,16 +20,15 @@ pub struct Segment<'a> {
     pub executable: bool,
 }
 
-impl<'a> Program<'a> {
-    pub fn load(archive: &TarArchiveRef<'a>, name: &str) -> Result<Self, &'static str> {
-        let file = archive
-            .entries()
-            .find(|f| f.filename().as_str().ok().and_then(|path| path.strip_prefix("bin/")) == Some(name))
-            .ok_or("missing executable")?;
-        Self::parse(file.data())
-    }
+pub fn binary<'a>(archive: &TarArchiveRef<'a>, name: &str) -> Option<&'a [u8]> {
+    archive
+        .entries()
+        .find(|f| f.filename().as_str().ok().and_then(|path| path.strip_prefix("bin/")) == Some(name))
+        .map(|f| f.data())
+}
 
-    fn parse(bytes: &'a [u8]) -> Result<Self, &'static str> {
+impl<'a> Program<'a> {
+    pub fn parse(bytes: &'a [u8]) -> Result<Self, &'static str> {
         let h = Elf::parse_header(bytes).map_err(|_| "invalid ELF header")?;
         if h.e_ident[header::EI_CLASS] != header::ELFCLASS64
             || h.e_ident[header::EI_DATA] != header::ELFDATA2LSB

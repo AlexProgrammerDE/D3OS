@@ -207,9 +207,21 @@ dependencies = [ "image-rpi4" ]
 command = "python3"
 args = [ "os/kernel_aarch64/tests/boot.py", "${AARCH64_KERNEL_IMAGE}", "${AARCH64_INITRD}" ]
 
-[tasks.compile-rpi4]
+[tasks.apps-rpi4]
 command = "cargo"
-args = [ "build", "-p", "kernel_aarch64", "-p", "hello_aarch64", "-Z", "build-std=core,alloc", "-Z", "build-std-features=compiler-builtins-mem", "--target", "${AARCH64_TARGET}", "--profile", "${AARCH64_CARGO_PROFILE}" ]
+args = [ "build", "-p", "hello_aarch64", "-Z", "build-std=core,alloc", "-Z", "build-std-features=compiler-builtins-mem", "--target", "${AARCH64_TARGET}", "--profile", "${AARCH64_CARGO_PROFILE}" ]
+
+[tasks.compile-rpi4]
+dependencies = [ "apps-rpi4" ]
+script = '''
+set -e
+SYSROOT="$(rustc --print sysroot)"
+HOST="$(rustc -vV | sed -n 's/^host: //p')"
+OBJCOPY="${SYSROOT}/lib/rustlib/${HOST}/bin/llvm-objcopy"
+export D3OS_SHELL="${AARCH64_BUILD_DIRECTORY}/shell.elf"
+"$OBJCOPY" --strip-all "${AARCH64_BUILD_DIRECTORY}/shell_aarch64" "$D3OS_SHELL"
+cargo build -p kernel_aarch64 -Z build-std=core,alloc -Z build-std-features=compiler-builtins-mem --target "${AARCH64_TARGET}" --profile "${AARCH64_CARGO_PROFILE}"
+'''
 
 # kernel8.img is the raw binary that the Raspberry Pi firmware loads from the boot partition
 [tasks.image-rpi4]

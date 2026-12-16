@@ -20,6 +20,10 @@ pub extern "C" fn _start() -> ! {
 
     assert_eq!(syscall(ProcessId, &[usize::MAX - 7]), Err(Errno::EINVAL));
     assert_eq!(syscall(TerminalWriteOutput, &[0x80000, 1]), Err(Errno::EINVAL));
+    assert_eq!(syscall(TerminalReadInput, &[0x80000, 1, 2]), Err(Errno::EINVAL));
+    assert_eq!(syscall(ProcessExecuteBinary, &[usize::MAX, 5]), Err(Errno::EINVAL));
+    assert_eq!(syscall(ThreadJoin, &[id as usize]), Err(Errno::ESRCH));
+    assert_eq!(syscall(ProcessStatus, &[0x80000, 64]), Err(Errno::EINVAL));
     assert_eq!(syscall(ProcessCount, &[]), Err(Errno::ENOTSUP));
 
     let message = b"Hello from Rust in D3OS EL0!\r\n";

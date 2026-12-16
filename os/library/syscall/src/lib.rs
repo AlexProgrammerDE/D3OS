@@ -73,6 +73,10 @@ pub enum SystemCall {
     ShmAttach,
     ShmDetach,
     ShmUnlink,
+    #[cfg(all(target_arch = "aarch64", target_os = "none"))]
+    InitrdList,
+    #[cfg(all(target_arch = "aarch64", target_os = "none"))]
+    WorkerStatus,
 }
 
 pub const NUM_SYSCALLS: usize = mem::variant_count::<SystemCall>() as usize;

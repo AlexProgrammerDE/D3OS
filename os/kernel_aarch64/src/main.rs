@@ -13,7 +13,6 @@ mod loader;
 mod memory;
 mod mmu;
 mod scheduler;
-mod shell;
 mod timer;
 mod user;
 
@@ -44,24 +43,31 @@ extern "C" fn kernel_main(boot_data: usize) -> ! {
         let archive = unsafe { core::slice::from_raw_parts(range.start as *const u8, range.len()) };
         tar_no_std::TarArchiveRef::new(archive).ok()
     });
-    let program = archive.as_ref().and_then(|archive| match loader::Program::load(archive, "hello") {
-        Ok(program) => {
-            let _ = writeln!(uart, "Loaded bin/hello from initrd at entry {:#x}", program.entry);
-            Some(program)
-        }
-        Err(reason) => {
-            let _ = writeln!(uart, "Cannot load bin/hello: {reason}");
-            None
-        }
-    });
+    let program = archive.as_ref().and_then(
+        |archive| match loader::binary(archive, "hello").ok_or("missing executable").and_then(loader::Program::parse) {
+            Ok(program) => {
+                let _ = writeln!(uart, "Loaded bin/hello from initrd at entry {:#x}", program.entry);
+                Some(program)
+            }
+            Err(reason) => {
+                let _ = writeln!(uart, "Cannot load bin/hello: {reason}");
+                None
+            }
+        },
+    );
     if archive.is_none() {
         let _ = writeln!(uart, "Missing or invalid initrd");
     }
+    user::set_archive(archive);
     unsafe { scheduler::init(program.as_ref(), &[worker as extern "C" fn(usize) -> !; WORKERS.len()]) };
     drop(program);
     timer::start();
     scheduler::wait_for_users();
-    shell::run(uart, archive.as_ref())
+    let shell = loader::Program::parse(include_bytes!(env!("D3OS_SHELL", "Build with cargo make --no-workspace compile-rpi4"))).expect("Invalid shell ELF");
+    loop {
+        scheduler::run_shell(&shell).expect("Cannot start shell");
+        let _ = writeln!(uart, "Restarting shell");
+    }
 }
 
 struct Progress {

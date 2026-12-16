@@ -9,6 +9,7 @@ use alloc::collections::VecDeque;
 use core::arch::asm;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use spin::Mutex;
+use syscall::return_vals::{Errno, SyscallResult};
 
 const STACK_PAGES: usize = 16;
 
@@ -22,6 +23,9 @@ struct Thread {
 struct Process {
     id: usize,
     space: AddressSpace,
+    child: Option<usize>,
+    waiting: bool,
+    shell: bool,
 }
 
 impl Thread {
@@ -41,6 +45,9 @@ impl Thread {
         static NEXT_PID: AtomicUsize = AtomicUsize::new(1);
         let process = Process {
             space: AddressSpace::new(program)?,
+            child: None,
+            waiting: false,
+            shell: false,
             id: NEXT_PID.fetch_add(1, Ordering::Relaxed),
         };
         Self::new(ExceptionFrame::user(program.entry), Some(process))
@@ -91,8 +98,9 @@ pub fn wait_for_users() {
     RETIRED.lock().take();
 }
 
-pub fn run(program: &Program<'_>) -> Result<(), &'static str> {
-    let thread = Thread::user(program).ok_or("Not enough memory")?;
+pub fn run_shell(program: &Program<'_>) -> Result<(), &'static str> {
+    let mut thread = Thread::user(program).ok_or("Not enough memory")?;
+    thread.process.as_mut().unwrap().shell = true;
     with_queue(|queue| queue.push_back(thread));
     wait_for_users();
     Ok(())
@@ -100,6 +108,55 @@ pub fn run(program: &Program<'_>) -> Result<(), &'static str> {
 
 pub fn process_id() -> usize {
     RUN_QUEUE.lock()[0].process.as_ref().expect("Expected EL0 caller").id
+}
+
+/// Each EL0 process has one thread. Only the shell can start a foreground child.
+pub fn spawn(program: &Program<'_>) -> SyscallResult {
+    let mut queue = RUN_QUEUE.lock();
+    let parent = queue[0].process.as_mut().unwrap();
+    if !parent.shell {
+        return Err(Errno::EACCES);
+    }
+    if parent.child.is_some() {
+        return Err(Errno::EBUSY);
+    }
+    // A previous child may have exited directly into the shell.
+    RETIRED.lock().take();
+    let thread = Thread::user(program).ok_or(Errno::ENOMEM)?;
+    let id = thread.process.as_ref().unwrap().id;
+    parent.child = Some(id);
+    queue.push_back(thread);
+    Ok(id)
+}
+
+/// Keep the saved SVC frame on the parent's stack until the child exits.
+pub fn join(frame: &mut ExceptionFrame, id: usize) -> usize {
+    let mut queue = RUN_QUEUE.lock();
+    let sp = frame as *mut ExceptionFrame as usize;
+    let running = queue.iter().any(|t| t.process.as_ref().is_some_and(|p| p.id == id));
+    let parent = queue[0].process.as_mut().unwrap();
+    if parent.child != Some(id) {
+        frame.x[0] = Errno::ESRCH as u64;
+        return sp;
+    }
+    frame.x[0] = 0;
+    if !running {
+        parent.child = None;
+        return sp;
+    }
+    parent.waiting = true;
+    queue[0].sp = sp;
+    queue.rotate_left(1);
+    resume(&queue[0], true)
+}
+
+pub fn status() -> alloc::string::String {
+    use core::fmt::Write;
+    let mut text = alloc::string::String::from("PID  Process\n");
+    for process in RUN_QUEUE.lock().iter().filter_map(|t| t.process.as_ref()) {
+        let _ = writeln!(text, "{}    {}", process.id, if process.shell { "shell" } else { "program" });
+    }
+    text
 }
 
 fn resume(next: &Thread, from_user: bool) -> usize {
@@ -111,7 +168,13 @@ fn resume(next: &Thread, from_user: bool) -> usize {
 
 pub fn exit() -> usize {
     let mut queue = RUN_QUEUE.lock();
-    assert!(queue[0].process.is_some());
+    let id = queue[0].process.as_ref().unwrap().id;
+    for parent in queue.iter_mut().filter_map(|thread| thread.process.as_mut()) {
+        if parent.waiting && parent.child == Some(id) {
+            parent.waiting = false;
+            parent.child = None;
+        }
+    }
     *RETIRED.lock() = queue.pop_front();
     resume(&queue[0], true)
 }
@@ -130,5 +193,8 @@ pub fn switch(sp: usize) -> usize {
     current.sp = sp;
     let from_user = current.process.is_some();
     queue.rotate_left(1);
+    while queue[0].process.as_ref().is_some_and(|p| p.waiting) {
+        queue.rotate_left(1);
+    }
     resume(&queue[0], from_user)
 }

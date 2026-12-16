@@ -3,6 +3,7 @@
 import os
 import re
 import select
+import struct
 import subprocess
 import sys
 import tarfile
@@ -15,7 +16,7 @@ hello = "Hello from Rust in D3OS EL0!"
 prompt = b"d3os> "
 
 
-def exchange(vm, data=b""):
+def exchange(vm, data=b"", *, expect_fault=False):
     if data:
         vm.stdin.write(data)
         vm.stdin.flush()
@@ -31,7 +32,8 @@ def exchange(vm, data=b""):
         output.extend(chunk)
     text = output[:-len(prompt)].decode().replace("\r\n", "\n")
     print(text, end="", flush=True)
-    assert not re.search("Panic|Exception vector|EL0 fault|d3os> ", text)
+    assert not re.search("Panic|Exception vector|d3os> ", text)
+    assert ("EL0 fault" in text) == expect_fault
     return text
 
 
@@ -45,16 +47,24 @@ def check_boot(vm, source, heap):
     assert boot.count(hello) == boot.count("EL0 process") == 2
     assert f"{hello}\nEL0 process 1 exited\n{hello}\nEL0 process 2 exited\n" in boot
 
+    assert "D3OS shell (PID 3)" in boot
+    assert exchange(vm, b"ps\r") == "ps\nPID  Process\n3    shell\n"
     previous = 0
+    previous_runs = 0
     for _ in range(3):
         time.sleep(0.15)
         report = exchange(vm, b"threads\r")
         tick = int(re.search(r"Timer tick: (\d+)", report)[1])
-        # Two boot processes take one slice each. Each round then takes three.
-        assert tick > previous and (tick - 2) % 3 == 0
+        # The shell can yield early on an empty FIFO or use a full timer slice.
+        assert tick > previous
         previous = tick
+        workers = re.findall(r"Thread (\d+): (\d+) runs, last tick (\d+)", report)
+        assert len(workers) == 2
+        runs = int(workers[0][1])
+        assert runs > previous_runs
+        previous_runs = runs
         for worker in (1, 2):
-            assert f"Thread {worker}: {(tick - 2) // 3} runs, last tick {tick - 3 + worker}\n" in report
+            assert workers[worker - 1] == (str(worker), str(runs), str(tick - 3 + worker))
 
     assert "run NAME" in exchange(vm, b"helx\x7fp\r\n")
     assert exchange(vm, b"ls\n") == "ls\nhello\nuptime\n"
@@ -62,10 +72,15 @@ def check_boot(vm, source, heap):
     assert "Usage: run NAME" in exchange(vm, b"run\r")
     result = exchange(vm, b"hello" + b" " * 124 + b"\r")
     assert "Command too long" in result and hello not in result
-    for pid, command in enumerate((b"hello\r", b"run hello\n"), 3):
+    for pid, command in enumerate((b"hello\r", b"run hello\n"), 4):
         assert exchange(vm, command).endswith(f"{hello}\nEL0 process {pid} exited\n")
     uptime = exchange(vm, b"run uptime\r")
-    assert re.search(r"Uptime: \d+\.\d{3} s\nEL0 process 5 exited\n$", uptime)
+    assert re.search(r"Uptime: \d+\.\d{3} s\nEL0 process 6 exited\n$", uptime)
+
+    assert exchange(vm, b"ps\r") == "ps\nPID  Process\n3    shell\n"
+    restart = exchange(vm, b"exit\r")
+    assert "EL0 process 3 exited\nRestarting shell\nD3OS shell (PID 7)" in restart
+    assert "EL0 process 8 exited" in exchange(vm, b"hello\r")
 
 
 def test(check, *args):
@@ -86,8 +101,15 @@ def invalid_entry(vm):
     boot = exchange(vm)
     assert "Cannot load bin/hello: invalid entry point" in boot and "EL0" not in boot
     assert "Thread 2:" in exchange(vm, b"threads\r")
-    assert "Cannot run hello: invalid entry point" in exchange(vm, b"hello\r")
-    assert "EL0 process 1 exited" in exchange(vm, b"uptime\r")
+    assert "Cannot run hello: invalid executable" in exchange(vm, b"hello\r")
+    assert "EL0 process 2 exited" in exchange(vm, b"uptime\r")
+
+
+def child_fault(vm):
+    assert "D3OS shell (PID 3)" in exchange(vm)
+    assert "EL0 fault in process 4" in exchange(vm, b"uptime\r", expect_fault=True)
+    assert "3    shell" in exchange(vm, b"ps\r")
+    assert "EL0 process 5 exited" in exchange(vm, b"hello\r")
 
 
 def no_archive(vm):
@@ -110,4 +132,13 @@ with tempfile.TemporaryDirectory(dir="target") as directory:
     data[entry:entry + 8] = bytes(8)
     bad.write_bytes(data)
     test(invalid_entry, "-initrd", bad)
+    # Replace the first instruction of uptime with BRK #0 to exercise EL0 fault recovery.
+    with tarfile.open(initrd) as archive:
+        base = archive.getmember("bin/uptime").offset_data
+    data = bytearray(Path(initrd).read_bytes())
+    entry, headers = struct.unpack_from("<QQ", data, base + 24)
+    offset, address = struct.unpack_from("<QQ", data, base + headers + 8)
+    struct.pack_into("<I", data, base + offset + entry - address, 0xD4200000)
+    bad.write_bytes(data)
+    test(child_fault, "-initrd", bad)
     test(no_archive)

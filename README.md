@@ -60,26 +60,26 @@ cargo make --no-workspace image
 
 ## Raspberry Pi 4 (aarch64, early work)
 
-The port to the Raspberry Pi 4 lives in `os/kernel_aarch64`. The kernel starts on core 0 and runs at exception level 1 (EL1). The timer interrupts the CPU 30 times per second. Each interrupt switches to the next kernel thread in round-robin order. Two workers each have a 64 KiB stack and keep their own counters. The boot thread runs a serial shell.
+The port to the Raspberry Pi 4 lives in `os/kernel_aarch64`. The kernel starts on core 0 and runs at exception level 1 (EL1). The timer interrupts the CPU 30 times per second. Each interrupt switches to the next runnable thread in round-robin order. Two workers each have a 64 KiB stack and keep their own counters. The boot thread starts the serial shell as a separate user process at exception level 0 (EL0).
 
 To build it and run it in QEMU, install `qemu-system-aarch64` (on Debian/Ubuntu: `qemu-system-arm`) and execute:
 ```bash
 cargo make --no-workspace qemu-rpi4
 ```
 
-Wait for the `d3os> ` prompt before you type. Use `help` to list commands and `threads` to check the timer and both worker counters. Use `ls` to list programs in the initial RAM disk. Type `hello` or `run uptime` to start a program. The prompt returns when the program exits.
+Wait for the `d3os> ` prompt before you type. Use `help` to list commands and `threads` to check the timer and both worker counters. Use `ls` to list programs in the initial RAM disk. Type `hello` or `run uptime` to start a program. The prompt returns when the program exits or faults. Use `ps` to see the active user processes. Use `exit` to close the shell. The kernel starts a new shell with a new process ID.
 
-The shell polls UART0 and accepts up to 128 printable ASCII characters per line. Use Backspace to correct a typo. Programs run one at a time without arguments.
+The shell reads UART0 through `TerminalReadInput` in raw mode. If no byte is ready, the shell yields its time slice. It accepts up to 128 printable ASCII characters per line. Use Backspace to correct a typo. Programs run one at a time without arguments.
 
 The kernel enables the memory management unit (MMU) and both instruction and data caches. It maps kernel memory and device registers at their physical addresses. Code and constants are read-only. A guard page below the stack blocks access.
 
 The kernel reads the RAM layout from the firmware device tree or from QEMU boot tags (ATAGs). It uses only complete, unreserved 2 MiB blocks in the first GiB of RAM. The page allocator supplies 4 KiB pages and reserves 1 MiB for the kernel heap.
 
-The build compiles two Rust programs in `os/application/hello_aarch64`. It packs `bin/hello` and `bin/uptime` in an uncompressed TAR archive. QEMU passes the archive to the kernel with `-initrd`. The loader accepts static, little-endian AArch64 ELF executables with separate pages for code, constants, and writable data.
+The build compiles three Rust programs in `os/application/hello_aarch64`. The `compile-rpi4` task sets `D3OS_SHELL` to the path of the stripped shell ELF file. The kernel embeds this file in `kernel8.img`. The build packs `bin/hello` and `bin/uptime` in an uncompressed TAR archive. QEMU passes the archive to the kernel with `-initrd`. The loader accepts static, little-endian AArch64 ELF executables with separate pages for code, constants, and writable data.
 
-At startup, the kernel runs two copies of `bin/hello` at EL0. Each process has private page tables, data, and a 64 KiB stack. The program uses the D3OS `syscall` library. The kernel supports `ProcessId`, `GetSystemTime`, `TerminalWriteOutput`, and `ProcessExit`. If the archive is missing, the shell still accepts built-in commands. If one executable is invalid, you can still run the other.
+At startup, the kernel runs two copies of `bin/hello` at EL0. Each process has private page tables, data, and a 64 KiB stack. After both processes exit, the shell uses `ProcessExecuteBinary` to start a child and `ThreadJoin` to wait for it. Each process has one thread. If the archive is missing, the shell still accepts built-in commands. If one executable is invalid, you can still run the other.
 
-Install Python 3 and the device tree compiler (`dtc`) to run the QEMU test. It checks both boot paths, memory protection, process isolation, and scheduling. It sends commands over UART and checks the responses after repeated launches, an invalid entry point, and a boot without an archive.
+Install Python 3 and the device tree compiler (`dtc`) to run the QEMU test. It checks both boot paths, memory protection, process isolation, and scheduling. It checks shell restarts and recovery after a child process faults. It also tests an invalid entry point and a boot without an archive.
 ```bash
 cargo make --no-workspace test-rpi4
 ```
