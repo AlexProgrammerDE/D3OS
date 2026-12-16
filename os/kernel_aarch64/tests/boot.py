@@ -64,6 +64,7 @@ def ram_files(vm):
 def check_boot(vm, source, heap):
     boot = exchange(vm)
     assert "Exception level: EL1\n" in boot
+    assert "D3OS HDMI 800x600" in boot
     assert f"RAM ({source}): 960 MiB\n" in boot
     assert "MMU and caches enabled, page permissions verified\n" in boot
     assert f"Kernel heap at {heap}\n" in boot

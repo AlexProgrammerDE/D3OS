@@ -129,6 +129,9 @@ fn write(address: usize, length: usize) -> isize {
     // The caller is suspended and its page tables stay active until return.
     let bytes = unsafe { core::slice::from_raw_parts(address as *const u8, length) };
     let mut uart = Uart::get();
+    if let Ok(text) = core::str::from_utf8(bytes) {
+        crate::display::write(text);
+    }
     for &byte in bytes {
         uart.write_byte(byte);
     }

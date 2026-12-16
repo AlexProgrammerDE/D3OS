@@ -7,6 +7,7 @@ extern crate alloc;
 
 mod bcm2711;
 mod boot;
+mod display;
 mod exceptions;
 mod frames;
 mod loader;
@@ -48,6 +49,9 @@ extern "C" fn kernel_main(boot_data: usize) -> ! {
     }
     let heap = unsafe { frames::init(&map) };
     frames::verify();
+    if let Some((w, h)) = display::init() {
+        let _ = writeln!(uart, "D3OS HDMI {w}x{h}");
+    }
     let _ = writeln!(uart, "Kernel heap at {heap:#x}");
 
     let archive = map.initrd.as_ref().and_then(|range| {

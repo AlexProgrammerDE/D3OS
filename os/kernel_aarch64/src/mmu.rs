@@ -231,3 +231,24 @@ pub unsafe fn activate(space: Option<&AddressSpace>) {
         );
     }
 }
+
+/// # Safety
+/// Install the firmware allocation once on the boot CPU before scheduling.
+/// Never replace mappings for kernel memory, the initrd or allocatable RAM.
+pub unsafe fn map_display(base: usize, len: usize) -> Option<()> {
+    let start = base / BLOCK;
+    let end = base.checked_add(len)?.div_ceil(BLOCK);
+    if start == 0 || end > 512 || start >= end {
+        return None;
+    }
+    unsafe {
+        if (start..end).any(|i| LOW.0[i] != 0) {
+            return None;
+        }
+        for i in start..end {
+            LOW.0[i] = (i * BLOCK) as u64 | BLOCK_ENTRY | ACCESSED | INNER_SHAREABLE | PXN | UXN;
+        }
+        asm!("dsb ishst", "tlbi vmalle1", "dsb ish", "isb", options(nostack));
+    }
+    Some(())
+}
