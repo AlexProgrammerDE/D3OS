@@ -68,6 +68,16 @@ def check_boot(vm, source, heap):
 
     assert "run NAME" in exchange(vm, b"helx\x7fp\r\n")
     assert exchange(vm, b"ls\n") == "ls\nhello\nuptime\n"
+    assert exchange(vm, b"ls /\r") == "ls /\nbin/\netc/\n"
+    assert exchange(vm, b"ls etc/\r") == "ls etc/\nmotd\n"
+    motd = (Path(__file__).parents[1] / "initrd/etc/motd").read_text()
+    for path in ("/etc/motd", "etc/motd"):
+        command = f"cat {path}"
+        assert exchange(vm, command.encode() + b"\r") == command + "\n" + motd
+    assert "No such file or directory" in exchange(vm, b"cat /missing\r")
+    assert "Not a directory" in exchange(vm, b"ls /etc/motd\r")
+    assert "Is a directory" in exchange(vm, b"cat /etc\r")
+    assert "Invalid path" in exchange(vm, b"cat ../etc/motd\r")
     assert "missing executable" in exchange(vm, b"missing\r")
     assert "Usage: run NAME" in exchange(vm, b"run\r")
     result = exchange(vm, b"hello" + b" " * 124 + b"\r")
@@ -115,6 +125,7 @@ def child_fault(vm):
 def no_archive(vm):
     assert "Missing or invalid initrd" in exchange(vm)
     assert "No initrd available" in exchange(vm, b"ls\r")
+    assert "No initrd available" in exchange(vm, b"cat /etc/motd\r")
     assert "Thread 2:" in exchange(vm, b"threads\r")
 
 

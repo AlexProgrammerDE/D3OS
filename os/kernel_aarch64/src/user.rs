@@ -3,23 +3,52 @@
 use crate::bcm2711::Uart;
 use crate::exceptions::ExceptionFrame;
 use crate::mmu::user_access;
-use crate::{WORKERS, loader, scheduler, timer};
+use crate::{WORKERS, loader, scheduler, timer, vfs};
 use alloc::string::String;
 use core::fmt::Write;
 use core::sync::atomic::Ordering::Relaxed;
+use naming::shared_types::RawDirent;
 use syscall::SystemCall;
 use syscall::return_vals::Errno;
 use syscall::return_vals::{SyscallResult, convert_syscall_result_to_ret_code};
-use tar_no_std::TarArchiveRef;
 
-static ARCHIVE: spin::Once<Option<TarArchiveRef<'static>>> = spin::Once::new();
-
-pub fn set_archive(archive: Option<TarArchiveRef<'static>>) {
-    ARCHIVE.call_once(|| archive);
+fn open(address: usize, flags: usize) -> SyscallResult {
+    // Open takes a NUL-terminated path. Stop at the terminator even if
+    // the next page is unmapped.
+    let mut path = [0u8; 256];
+    for i in 0..path.len() {
+        let ptr = address.checked_add(i).ok_or(Errno::EINVAL)?;
+        if !user_access(ptr, 1, false) {
+            return Err(Errno::EINVAL);
+        }
+        let byte = unsafe { (ptr as *const u8).read() };
+        if byte == 0 {
+            let name = core::str::from_utf8(&path[..i]).map_err(|_| Errno::EBADSTR)?;
+            return scheduler::with_files(|files| files.open(name, flags));
+        }
+        path[i] = byte;
+    }
+    Err(Errno::EBADSTR)
 }
 
-fn archive() -> Result<&'static TarArchiveRef<'static>, Errno> {
-    ARCHIVE.get().and_then(Option::as_ref).ok_or(Errno::ENOHANDLES)
+fn read(fd: usize, address: usize, len: usize) -> SyscallResult {
+    if len == 0 || !user_access(address, len, true) {
+        return Err(Errno::EINVAL);
+    }
+    let bytes = scheduler::with_files(|files| files.read(fd, len))?;
+    unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), address as *mut u8, bytes.len()) };
+    Ok(bytes.len())
+}
+
+fn readdir(fd: usize, address: usize, len: usize) -> SyscallResult {
+    if len < size_of::<RawDirent>() || !user_access(address, size_of::<RawDirent>(), true) {
+        return Err(Errno::EINVAL);
+    }
+    let Some(entry) = scheduler::with_files(|files| files.readdir(fd))? else {
+        return Ok(0);
+    };
+    unsafe { (address as *mut RawDirent).write_unaligned(entry) };
+    Ok(1)
 }
 
 fn execute(address: usize, length: usize) -> SyscallResult {
@@ -31,7 +60,7 @@ fn execute(address: usize, length: usize) -> SyscallResult {
     if name.contains(['/', '\0']) {
         return Err(Errno::EINVAL);
     }
-    let bytes = loader::binary(archive()?, name).ok_or(Errno::ENOENT)?;
+    let bytes = vfs::binary(name)?;
     let program = loader::Program::parse(bytes).map_err(|_| Errno::EINVAL)?;
     scheduler::spawn(&program)
 }
@@ -41,16 +70,7 @@ fn report(call: u64, address: usize, capacity: usize) -> SyscallResult {
         return Err(Errno::EINVAL);
     }
     let mut text = String::new();
-    if call == SystemCall::InitrdList as u64 {
-        for entry in archive()?.entries() {
-            if let Some(name) = entry.filename().as_str().ok().and_then(|path| path.strip_prefix("bin/")) {
-                if text.len() + name.len() + 1 > capacity {
-                    return Err(Errno::ENOMEM);
-                }
-                let _ = writeln!(text, "{name}");
-            }
-        }
-    } else if call == SystemCall::WorkerStatus as u64 {
+    if call == SystemCall::WorkerStatus as u64 {
         let _ = writeln!(text, "Timer tick: {}", timer::ticks());
         for (index, progress) in WORKERS.iter().enumerate() {
             let _ = writeln!(
@@ -99,11 +119,11 @@ extern "C" fn handle_user_sync(frame: &mut ExceptionFrame, esr: u64) -> usize {
         let _ = writeln!(Uart::get(), "EL0 fault in process {}: ESR={esr:#x}", scheduler::process_id());
         return scheduler::exit();
     }
-    let [a, b, mode] = [frame.x[0] as usize, frame.x[1] as usize, frame.x[2] as usize];
+    let [a, b, c] = [frame.x[0] as usize, frame.x[1] as usize, frame.x[2] as usize];
     let result = match frame.x[8] {
         n if n == SystemCall::TerminalReadInput as u64 => {
             // Raw mode. Yield the current slice if the UART FIFO is empty.
-            if mode != 2 || b == 0 || !user_access(a, 1, true) {
+            if c != 2 || b == 0 || !user_access(a, 1, true) {
                 Errno::EINVAL as isize
             } else {
                 match Uart::get().read_byte() {
@@ -121,9 +141,12 @@ extern "C" fn handle_user_sync(frame: &mut ExceptionFrame, esr: u64) -> usize {
         }
         n if n == SystemCall::ProcessExecuteBinary as u64 => convert_syscall_result_to_ret_code(execute(a, b)),
         n if n == SystemCall::ThreadJoin as u64 => return scheduler::join(frame, a),
-        n if n == SystemCall::InitrdList as u64 || n == SystemCall::WorkerStatus as u64 || n == SystemCall::ProcessStatus as u64 => {
-            convert_syscall_result_to_ret_code(report(n, a, b))
-        }
+        n if n == SystemCall::Open as u64 => convert_syscall_result_to_ret_code(open(a, b)),
+        n if n == SystemCall::Read as u64 => convert_syscall_result_to_ret_code(read(a, b, c)),
+        n if n == SystemCall::Readdir as u64 => convert_syscall_result_to_ret_code(readdir(a, b, c)),
+        n if n == SystemCall::Close as u64 => convert_syscall_result_to_ret_code(scheduler::with_files(|files| files.close(a))),
+        n if n == SystemCall::Write as u64 => Errno::ERDONLY as isize,
+        n if n == SystemCall::WorkerStatus as u64 || n == SystemCall::ProcessStatus as u64 => convert_syscall_result_to_ret_code(report(n, a, b)),
         n if n == SystemCall::ProcessId as u64 => process_id(a),
         n if n == SystemCall::GetSystemTime as u64 => (timer::ticks() * 1000 / timer::HZ) as isize,
         n if n == SystemCall::TerminalWriteOutput as u64 => write(a, b),

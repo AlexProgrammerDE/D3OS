@@ -11,7 +11,8 @@ bench = false
 
 [features]
 default = ["userspace"]
-userspace = ["dep:syscall"]
+alloc = []
+userspace = ["alloc", "dep:syscall"]
 
 [dependencies]
 # Local dependencies

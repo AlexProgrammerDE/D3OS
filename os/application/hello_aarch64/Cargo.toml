@@ -10,6 +10,7 @@ test = false
 bench = false
 
 [dependencies]
+naming = { path = "../../library/naming", default-features = false }
 syscall = { path = "../../library/syscall" }
 
 [[bin]]

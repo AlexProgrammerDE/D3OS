@@ -543,6 +543,7 @@ dependencies = [
 name = "hello_aarch64"
 version = "0.1.0"
 dependencies = [
+ "naming",
  "syscall",
 ]
 
@@ -706,6 +707,7 @@ dependencies = [
  "fdt",
  "goblin",
  "linked_list_allocator",
+ "naming",
  "spin 0.12.2",
  "syscall",
  "tar-no-std",

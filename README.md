@@ -67,7 +67,11 @@ To build it and run it in QEMU, install `qemu-system-aarch64` (on Debian/Ubuntu:
 cargo make --no-workspace qemu-rpi4
 ```
 
-Wait for the `d3os> ` prompt before you type. Use `help` to list commands and `threads` to check the timer and both worker counters. Use `ls` to list programs in the initial RAM disk. Type `hello` or `run uptime` to start a program. The prompt returns when the program exits or faults. Use `ps` to see the active user processes. Use `exit` to close the shell. The kernel starts a new shell with a new process ID.
+Wait for the `d3os> ` prompt before you type. Use `help` to list commands and `threads` to check the timer and both worker counters. Type `hello` or `run uptime` to start a program. The prompt returns when the program exits or faults. Use `ps` to see the active user processes. Use `exit` to close the shell. The kernel starts a new shell with a new process ID.
+
+The kernel mounts the initial RAM disk as a read-only file system. Use `ls` to list programs in `/bin`, `ls /` to list the root directory, and `cat /etc/motd` to read the welcome message. Relative paths start at the root. The file system rejects `..` components.
+
+Each process can open up to eight files or directories. Each open handle has its own read position. The shell uses the D3OS `Open`, `Read`, `Readdir`, and `Close` system calls. A read returns zero bytes at the end of a file.
 
 The shell reads UART0 through `TerminalReadInput` in raw mode. If no byte is ready, the shell yields its time slice. It accepts up to 128 printable ASCII characters per line. Use Backspace to correct a typo. Programs run one at a time without arguments.
 
@@ -75,11 +79,11 @@ The kernel enables the memory management unit (MMU) and both instruction and dat
 
 The kernel reads the RAM layout from the firmware device tree or from QEMU boot tags (ATAGs). It uses only complete, unreserved 2 MiB blocks in the first GiB of RAM. The page allocator supplies 4 KiB pages and reserves 1 MiB for the kernel heap.
 
-The build compiles three Rust programs in `os/application/hello_aarch64`. The `compile-rpi4` task sets `D3OS_SHELL` to the path of the stripped shell ELF file. The kernel embeds this file in `kernel8.img`. The build packs `bin/hello` and `bin/uptime` in an uncompressed TAR archive. QEMU passes the archive to the kernel with `-initrd`. The loader accepts static, little-endian AArch64 ELF executables with separate pages for code, constants, and writable data.
+The build compiles three Rust programs in `os/application/hello_aarch64`. The `compile-rpi4` task sets `D3OS_SHELL` to the path of the stripped shell ELF file. The kernel embeds this file in `kernel8.img`. The build packs `bin/hello`, `bin/uptime`, and `etc/motd` in an uncompressed TAR archive. QEMU passes the archive to the kernel with `-initrd`. The loader accepts static, little-endian AArch64 ELF executables with separate pages for code, constants, and writable data.
 
 At startup, the kernel runs two copies of `bin/hello` at EL0. Each process has private page tables, data, and a 64 KiB stack. After both processes exit, the shell uses `ProcessExecuteBinary` to start a child and `ThreadJoin` to wait for it. Each process has one thread. If the archive is missing, the shell still accepts built-in commands. If one executable is invalid, you can still run the other.
 
-Install Python 3 and the device tree compiler (`dtc`) to run the QEMU test. It checks both boot paths, memory protection, process isolation, and scheduling. It checks shell restarts and recovery after a child process faults. It also tests an invalid entry point and a boot without an archive.
+Install Python 3 and the device tree compiler (`dtc`) to run the QEMU test. It checks both boot paths, memory protection, process isolation, and scheduling. It checks directory listings, file reads across buffer boundaries, independent file positions, shell restarts, and recovery after a child process faults. It also tests an invalid entry point and a boot without an archive.
 ```bash
 cargo make --no-workspace test-rpi4
 ```

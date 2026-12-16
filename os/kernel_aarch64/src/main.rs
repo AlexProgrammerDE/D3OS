@@ -15,6 +15,7 @@ mod mmu;
 mod scheduler;
 mod timer;
 mod user;
+mod vfs;
 
 use bcm2711::Uart;
 use core::fmt::Write;
@@ -38,13 +39,13 @@ extern "C" fn kernel_main(boot_data: usize) -> ! {
     frames::verify();
     let _ = writeln!(uart, "Kernel heap at {heap:#x}");
 
-    let archive = map.initrd.as_ref().and_then(|range| {
+    let mounted = map.initrd.as_ref().and_then(|range| {
         // The boot mapping keeps the reserved archive read-only.
         let archive = unsafe { core::slice::from_raw_parts(range.start as *const u8, range.len()) };
-        tar_no_std::TarArchiveRef::new(archive).ok()
+        vfs::mount(tar_no_std::TarArchiveRef::new(archive).ok()?).ok()
     });
-    let program = archive.as_ref().and_then(
-        |archive| match loader::binary(archive, "hello").ok_or("missing executable").and_then(loader::Program::parse) {
+    let program = mounted.and_then(
+        |()| match vfs::binary("hello").map_err(|_| "missing executable").and_then(loader::Program::parse) {
             Ok(program) => {
                 let _ = writeln!(uart, "Loaded bin/hello from initrd at entry {:#x}", program.entry);
                 Some(program)
@@ -55,10 +56,9 @@ extern "C" fn kernel_main(boot_data: usize) -> ! {
             }
         },
     );
-    if archive.is_none() {
+    if mounted.is_none() {
         let _ = writeln!(uart, "Missing or invalid initrd");
     }
-    user::set_archive(archive);
     unsafe { scheduler::init(program.as_ref(), &[worker as extern "C" fn(usize) -> !; WORKERS.len()]) };
     drop(program);
     timer::start();

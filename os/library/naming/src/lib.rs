@@ -8,6 +8,7 @@
 */
 #![no_std]
 
+#[cfg(feature = "alloc")]
 extern crate alloc;
 
 #[macro_use]

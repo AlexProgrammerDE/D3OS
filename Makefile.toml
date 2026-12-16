@@ -235,7 +235,9 @@ mkdir -p "$STAGE/bin"
 for app in hello uptime; do
     "$OBJCOPY" --strip-all "${AARCH64_BUILD_DIRECTORY}/${app}_aarch64" "$STAGE/bin/$app"
 done
-"${TAR}" -cf "${AARCH64_INITRD}" -C "$STAGE" bin/hello bin/uptime
+mkdir -p "$STAGE/etc"
+cp os/kernel_aarch64/initrd/etc/motd "$STAGE/etc/motd"
+"${TAR}" -cf "${AARCH64_INITRD}" -C "$STAGE" bin/hello bin/uptime etc/motd
 "$OBJCOPY" -O binary "${AARCH64_BUILD_DIRECTORY}/kernel_aarch64" "${AARCH64_KERNEL_IMAGE}"
 '''
 dependencies = [ "compile-rpi4" ]

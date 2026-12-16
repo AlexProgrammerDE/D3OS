@@ -5,7 +5,6 @@ use crate::mmu::{IMAGE_END, USER_CODE};
 use alloc::vec::Vec;
 use goblin::container::{Container, Ctx, Endian};
 use goblin::elf::{Elf, header, program_header as ph};
-use tar_no_std::TarArchiveRef;
 
 pub struct Program<'a> {
     pub entry: usize,
@@ -18,13 +17,6 @@ pub struct Segment<'a> {
     pub data: &'a [u8],
     pub writable: bool,
     pub executable: bool,
-}
-
-pub fn binary<'a>(archive: &TarArchiveRef<'a>, name: &str) -> Option<&'a [u8]> {
-    archive
-        .entries()
-        .find(|f| f.filename().as_str().ok().and_then(|path| path.strip_prefix("bin/")) == Some(name))
-        .map(|f| f.data())
 }
 
 impl<'a> Program<'a> {

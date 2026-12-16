@@ -74,7 +74,7 @@ pub enum SystemCall {
     ShmDetach,
     ShmUnlink,
     #[cfg(all(target_arch = "aarch64", target_os = "none"))]
-    InitrdList,
+    InitrdList, // Reserved for the original Pi shell. New shells use Readdir.
     #[cfg(all(target_arch = "aarch64", target_os = "none"))]
     WorkerStatus,
 }

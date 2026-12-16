@@ -23,6 +23,7 @@ struct Thread {
 struct Process {
     id: usize,
     space: AddressSpace,
+    files: crate::vfs::Files,
     child: Option<usize>,
     waiting: bool,
     shell: bool,
@@ -45,6 +46,7 @@ impl Thread {
         static NEXT_PID: AtomicUsize = AtomicUsize::new(1);
         let process = Process {
             space: AddressSpace::new(program)?,
+            files: Default::default(),
             child: None,
             waiting: false,
             shell: false,
@@ -104,6 +106,10 @@ pub fn run_shell(program: &Program<'_>) -> Result<(), &'static str> {
     with_queue(|queue| queue.push_back(thread));
     wait_for_users();
     Ok(())
+}
+
+pub fn with_files<T>(f: impl FnOnce(&mut crate::vfs::Files) -> T) -> T {
+    f(&mut RUN_QUEUE.lock()[0].process.as_mut().unwrap().files)
 }
 
 pub fn process_id() -> usize {

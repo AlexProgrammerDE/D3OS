@@ -3,6 +3,7 @@
 #![no_main]
 
 use core::fmt::{self, Write};
+use naming::shared_types::{FileType, OpenOptions, RawDirent};
 use syscall::{
     SystemCall::{self, *},
     return_vals::Errno,
@@ -11,18 +12,24 @@ use syscall::{
 
 struct Console;
 
-impl Write for Console {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        for line in text.split_inclusive('\n') {
-            let bytes = line.strip_suffix('\n').unwrap_or(line);
-            if !bytes.is_empty() {
-                syscall(TerminalWriteOutput, &[bytes.as_ptr() as usize, bytes.len()]).map_err(|_| fmt::Error)?;
+impl Console {
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Errno> {
+        for line in bytes.split_inclusive(|&byte| byte == b'\n') {
+            let text = line.strip_suffix(b"\n").unwrap_or(line);
+            if !text.is_empty() {
+                syscall(TerminalWriteOutput, &[text.as_ptr() as usize, text.len()])?;
             }
-            if line.ends_with('\n') {
-                syscall(TerminalWriteOutput, &[b"\r\n".as_ptr() as usize, 2]).map_err(|_| fmt::Error)?;
+            if line.ends_with(b"\n") {
+                syscall(TerminalWriteOutput, &[b"\r\n".as_ptr() as usize, 2])?;
             }
         }
         Ok(())
+    }
+}
+
+impl Write for Console {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.write_bytes(text.as_bytes()).map_err(|_| fmt::Error)
     }
 }
 
@@ -94,12 +101,54 @@ fn report(uart: &mut Console, call: SystemCall) {
         Ok(len) => {
             let _ = uart.write_str(core::str::from_utf8(&buffer[..len]).unwrap());
         }
-        Err(Errno::ENOHANDLES) => {
-            let _ = writeln!(uart, "No initrd available");
-        }
         Err(_) => {
             let _ = writeln!(uart, "Cannot read report");
         }
+    }
+}
+
+fn list(uart: &mut Console, fd: usize) -> Result<(), Errno> {
+    let mut entry = RawDirent::new();
+    while syscall(Readdir, &[fd, entry.as_mut_ptr() as usize, size_of::<RawDirent>()])? != 0 {
+        let len = entry.d_name.iter().position(|&b| b == 0).ok_or(Errno::EBADSTR)?;
+        let name = core::str::from_utf8(&entry.d_name[..len]).map_err(|_| Errno::EBADSTR)?;
+        let suffix = if entry.d_type == FileType::Directory as usize { "/" } else { "" };
+        let _ = writeln!(uart, "{name}{suffix}");
+    }
+    Ok(())
+}
+
+fn cat(uart: &mut Console, fd: usize) -> Result<(), Errno> {
+    let mut buffer = [0u8; 64];
+    loop {
+        let len = syscall(Read, &[fd, buffer.as_mut_ptr() as usize, buffer.len()])?;
+        if len == 0 {
+            return Ok(());
+        }
+        // Write raw bytes so a UTF-8 character can cross a read boundary.
+        uart.write_bytes(&buffer[..len])?;
+    }
+}
+
+fn file_command(uart: &mut Console, path: &str, directory: bool) {
+    let mut name = [0u8; 129];
+    name[..path.len()].copy_from_slice(path.as_bytes());
+    let flags = if directory { OpenOptions::DIRECTORY } else { OpenOptions::READONLY };
+    let result = syscall(Open, &[name.as_ptr() as usize, flags.bits()]).and_then(|fd| {
+        let result = if directory { list(uart, fd) } else { cat(uart, fd) };
+        syscall(Close, &[fd])?;
+        result
+    });
+    if let Err(error) = result {
+        let message = match error {
+            Errno::ENOENT => "No such file or directory",
+            Errno::ENOTDIR => "Not a directory",
+            Errno::EISDIR => "Is a directory",
+            Errno::ENOHANDLES => "No initrd available",
+            Errno::EINVAL => "Invalid path",
+            _ => "Cannot read file",
+        };
+        let _ = writeln!(uart, "{path}: {message}");
     }
 }
 
@@ -107,12 +156,17 @@ fn execute(uart: &mut Console, command: &str) {
     match command {
         "" => {}
         "help" => {
-            let _ = writeln!(uart, "help  ls  ps  threads  echo TEXT  run NAME  exit");
+            let _ = writeln!(uart, "help  ls [DIR]  cat FILE  ps  threads  echo TEXT  run NAME  exit");
             let _ = writeln!(uart, "You can also type a program name from ls.");
         }
         "threads" => report(uart, WorkerStatus),
         "ps" => report(uart, ProcessStatus),
-        "ls" => report(uart, InitrdList),
+        "ls" => file_command(uart, "/bin", true),
+        _ if command.starts_with("ls ") => file_command(uart, command[3..].trim(), true),
+        "cat" => {
+            let _ = writeln!(uart, "Usage: cat FILE");
+        }
+        _ if command.starts_with("cat ") => file_command(uart, command[4..].trim(), false),
         "exit" => {
             syscall(ProcessExit, &[]).unwrap();
         }

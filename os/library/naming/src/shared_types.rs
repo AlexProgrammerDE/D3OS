@@ -6,6 +6,7 @@
    ║ Author: Michael Schoettner, 23.12.2025, HHU                             ║
    ╚═════════════════════════════════════════════════════════════════════════╝
 */
+#[cfg(feature = "alloc")]
 use alloc::string::String;
 use num_enum::{FromPrimitive, IntoPrimitive};
 
@@ -43,6 +44,7 @@ pub enum FileType {
 }
 
 /// A directory entry 
+#[cfg(feature = "alloc")]
 #[derive(Debug, Clone)]
 pub struct DirEntry {
     pub file_type: FileType,
@@ -72,3 +74,8 @@ impl RawDirent {
     }
 }
 
+impl Default for RawDirent {
+    fn default() -> Self {
+        Self::new()
+    }
+}
