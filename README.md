@@ -128,19 +128,24 @@ Install Python 3.11 or later, the device tree compiler (`dtc`), `dosfstools`, an
 cargo make --no-workspace test-rpi4
 ```
 
-To build _loader/kernel8.img_ and _loader/initrd-rpi4.tar_ without starting QEMU, run:
+To build a 128 MiB SD card image for the Raspberry Pi 4B, install Python 3.11 or later, `dosfstools`, and `mtools`. Run the following command.
+
 ```bash
-cargo make --no-workspace image-rpi4
+cargo make --no-workspace --profile production sd-image-rpi4
 ```
 
-For a Raspberry Pi 4, copy both files to the boot partition of a test SD card with Raspberry Pi firmware. Set these options in _config.txt_. The [initramfs directive](https://www.raspberrypi.com/documentation/computers/config_txt.html#initramfs) loads the archive at 128 MiB.
+The first build downloads files from a [fixed Raspberry Pi firmware revision](https://github.com/raspberrypi/firmware/tree/65b6a5a78b5b8e9e9f1832ade0bb8749bca72c98/boot). The task caches them under `target/rpi4-firmware` and checks their SHA-256 hashes on each build. It creates `target/d3os-rpi4.img` with a boot partition and a 64 MiB `D3OSDATA` partition. Move the image before you build another one or run `cargo clean`.
+
+To test the existing image, install QEMU and `fdtoverlay` from the device tree compiler package. Run the following command.
+
+```bash
+cargo make --no-workspace test-rpi4-card
 ```
-arm_64bit=1
-kernel=kernel8.img
-initramfs initrd-rpi4.tar 0x08000000
-enable_uart=1
-dtoverlay=disable-bt
-```
+
+The test extracts the kernel, initial RAM disk, device tree, and Bluetooth overlay from the boot partition. It applies the overlay and starts QEMU with a temporary snapshot of the card. It checks the serial shell and the `/sd` mount. QEMU loads the kernel directly. Booting through the Pi firmware still needs a hardware test.
+
+To build only `loader/kernel8.img` and `loader/initrd-rpi4.tar`, run `cargo make --no-workspace image-rpi4`. For an existing test card with Pi firmware, copy both files to its boot partition. Use the settings in [config.txt](os/kernel_aarch64/config.txt). The [initramfs directive](https://www.raspberrypi.com/documentation/computers/config_txt.html#initramfs) loads the archive at 128 MiB.
+
 The shell uses UART0 (GPIO14 TXD on pin 8, GPIO15 RXD on pin 10) at 115200 baud.
 
 ## Debugging 

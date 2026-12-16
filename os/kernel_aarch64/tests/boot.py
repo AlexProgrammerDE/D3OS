@@ -13,8 +13,8 @@ import time
 from pathlib import Path
 
 import emmc2
+from emmc2 import sd_image
 
-image, initrd = sys.argv[1:]
 hello = "Hello from Rust in D3OS EL0!"
 prompt = b"d3os> "
 
@@ -228,8 +228,8 @@ def sd_files(directory):
 def partitioned_card(directory):
     card, dtb = emmc2.prepare(directory)
     args = emmc2.arguments(card, dtb)
-    start = emmc2.DATA_START * emmc2.SECTOR
-    size = emmc2.DATA_COUNT * emmc2.SECTOR
+    start = sd_image.DATA_START * sd_image.SECTOR
+    size = sd_image.DATA_COUNT * sd_image.SECTOR
 
     def protected_hash():
         digest = hashlib.sha256()
@@ -243,7 +243,7 @@ def partitioned_card(directory):
     def save(vm):
         boot = exchange(vm)
         assert "SD host: Emmc2" in boot
-        assert f"FAT32 mounted at /sd (LBA {emmc2.DATA_START})" in boot
+        assert f"FAT32 mounted at /sd (LBA {sd_image.DATA_START})" in boot
         assert exchange(vm, b"write /sd/keep.txt persistent\r") == "write /sd/keep.txt persistent\n"
 
     def restore(vm):
@@ -281,7 +281,7 @@ def partitioned_card(directory):
     # overlap its neighbour, exceed the card, or mark it active.
     with card.open("rb") as stream:
         mbr = stream.read(512)
-    for offset, value in [(462 + 12, 2048), (446 + 12, emmc2.DATA_START),
+    for offset, value in [(462 + 12, 2048), (446 + 12, sd_image.DATA_START),
                           (462 + 12, 0xffffffff), (462, 0x80)]:
         invalid = bytearray(mbr)
         struct.pack_into("<I", invalid, offset, value)
@@ -290,7 +290,37 @@ def partitioned_card(directory):
         test(reject, *args)
 
 
+def check_card(card, directory):
+    boot = f"{card}@@{sd_image.BOOT_START * sd_image.SECTOR}"
+    subprocess.run(["mcopy", "-s", "-i", boot, "::/*", directory], check=True)
+    for name, digest in sd_image.FIRMWARE.items():
+        assert hashlib.sha256((directory / name).read_bytes()).hexdigest() == digest, name
+    config = (directory / "config.txt").read_text().splitlines()
+    assert "arm_64bit=1" in config and "enable_uart=1" in config
+    assert "kernel=kernel8.img" in config and "initramfs initrd-rpi4.tar 0x08000000" in config
+    assert "dtoverlay=disable-bt" in config
+    dtb = directory / "combined.dtb"
+    subprocess.run(["fdtoverlay", "-i", directory / "bcm2711-rpi-4-b.dtb", "-o", dtb,
+                    directory / "overlays/disable-bt.dtbo"], check=True)
+
+    def verify(vm):
+        boot = exchange(vm)
+        assert "SD host: Emmc2" in boot and hello in boot
+        assert f"FAT32 mounted at /sd (LBA {sd_image.DATA_START})" in boot
+        assert "Welcome to D3OS" in exchange(vm, b"cat /etc/motd\r")
+        assert "sd/" in exchange(vm, b"ls /\r")
+
+    test(verify, "-snapshot", "-initrd", directory / "initrd-rpi4.tar", *emmc2.arguments(card, dtb))
+
+
 with tempfile.TemporaryDirectory(dir="target") as directory:
+    if sys.argv[1] == "--card":
+        image = Path(directory) / "kernel8.img"
+        os.environ["TMPDIR"] = str(Path(directory).resolve())
+        check_card(Path(sys.argv[2]), Path(directory))
+        sys.exit(0)
+
+    image, initrd = sys.argv[1:]
     dtb = Path(directory) / "memory.dtb"
     subprocess.run(["dtc", "-I", "dts", "-O", "dtb", "-o", dtb,
                     Path(__file__).with_name("memory.dts")], check=True)

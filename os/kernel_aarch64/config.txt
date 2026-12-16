@@ -1,0 +1,5 @@
+arm_64bit=1
+kernel=kernel8.img
+initramfs initrd-rpi4.tar 0x08000000
+enable_uart=1
+dtoverlay=disable-bt

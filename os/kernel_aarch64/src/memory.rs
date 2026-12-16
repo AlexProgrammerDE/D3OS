@@ -15,9 +15,43 @@ pub struct MemoryMap {
     pub initrd: Option<core::ops::Range<usize>>,
 }
 
+// fdt 0.1.5 cannot skip FDT_NOP tokens between siblings or properties.
+// Compact only the structure block. String and reservation offsets stay fixed.
+fn compact_fdt(blob: &mut [u8]) {
+    let word = |data: &[u8], offset| u32::from_be_bytes(data[offset..offset + 4].try_into().unwrap()) as usize;
+    let offset = word(blob, 8);
+    let len = word(blob, 36);
+    let data = &mut blob[offset..offset + len];
+    let mut read = 0;
+    let mut write = 0;
+    loop {
+        let start = read;
+        let token = word(data, read);
+        read += 4;
+        match token {
+            1 => {
+                let name = data[read..].iter().position(|&b| b == 0).expect("Invalid node name");
+                read += (name + 1).next_multiple_of(4);
+            }
+            2 | 9 => {}
+            3 => read += 8 + word(data, read).next_multiple_of(4),
+            4 => continue,
+            _ => panic!("Invalid FDT token"),
+        }
+        if write != start {
+            data.copy_within(start..read, write);
+        }
+        write += read - start;
+        if token == 9 {
+            break;
+        }
+    }
+    blob[36..40].copy_from_slice(&(write as u32).to_be_bytes());
+}
+
 impl MemoryMap {
     /// # Safety
-    /// The firmware must supply a readable FDT or a terminated ATAG list
+    /// The firmware must supply an exclusively owned FDT in writable RAM or a terminated ATAG list
     /// at this physical address. Call before enabling the MMU.
     pub unsafe fn read(addr: usize) -> Self {
         assert!(addr != 0 && addr.is_multiple_of(4), "Missing or misaligned boot data");
@@ -32,7 +66,8 @@ impl MemoryMap {
         if unsafe { ptr.read() } == 0xd00dfeed_u32.to_be() {
             let size = u32::from_be(unsafe { ptr.add(1).read() }) as usize;
             assert!((40..=BLOCK).contains(&size), "Invalid device tree size");
-            let bytes = unsafe { core::slice::from_raw_parts(addr as *const u8, size) };
+            let bytes = unsafe { core::slice::from_raw_parts_mut(addr as *mut u8, size) };
+            compact_fdt(bytes);
             map.source = "FDT";
             map.read_fdt(Fdt::new(bytes).expect("Invalid device tree"));
             map.reserve(addr, size);
