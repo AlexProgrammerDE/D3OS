@@ -72,6 +72,7 @@ pub unsafe fn enable(map: &MemoryMap) {
 
         for addr in [
             GPIO_BASE,
+            0xfe00_b880, // VideoCore mailbox
             UART0_BASE,
             crate::sd::Host::Legacy as usize,
             crate::sd::Host::Emmc2 as usize,

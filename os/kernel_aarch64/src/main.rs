@@ -43,6 +43,9 @@ extern "C" fn kernel_main(boot_data: usize) -> ! {
     unsafe { mmu::enable(&map) };
     let _ = writeln!(uart, "MMU and caches enabled, page permissions verified");
 
+    if let Ok(revision) = bcm2711_hal::mailbox::board_revision() {
+        let _ = writeln!(uart, "Mailbox: {} PCB {} ({:#x})", revision.board_name(), revision.pcb_revision(), revision.0);
+    }
     let heap = unsafe { frames::init(&map) };
     frames::verify();
     let _ = writeln!(uart, "Kernel heap at {heap:#x}");

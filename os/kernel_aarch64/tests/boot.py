@@ -80,6 +80,7 @@ def check_boot(vm, source, heap):
         assert f"GPIO5 = {value}" in exchange(vm, f"gpio 5 {mode}\r".encode())
     assert "unavailable" in exchange(vm, b"gpio 14 high\r")
     assert "unavailable" in exchange(vm, b"gpio 32\r")
+    assert "Raspberry Pi 4 Model B revision" in exchange(vm, b"board\r")
     previous = 0
     previous_runs = [0, 0]
     for _ in range(3):

@@ -93,6 +93,16 @@ fn report(call: u64, address: usize, capacity: usize) -> SyscallResult {
                 progress.tick.load(Relaxed)
             );
         }
+    } else if call == SystemCall::BoardStatus as u64 {
+        use bcm2711_hal::mailbox;
+        let rev = mailbox::board_revision().map_err(|_| Errno::ENOTSUP)?;
+        let _ = writeln!(text, "{} revision {:#x}", rev.board_name(), rev.0);
+        if let Some(size) = rev.memory_mib() {
+            let _ = writeln!(text, "Installed RAM: {size} MiB");
+        }
+        if let Ok(firmware) = mailbox::firmware_revision() {
+            let _ = writeln!(text, "Firmware: {firmware:#x}");
+        }
     } else {
         text = scheduler::status();
     }
@@ -162,6 +172,7 @@ extern "C" fn handle_user_sync(frame: &mut ExceptionFrame, esr: u64) -> usize {
         n if n == SystemCall::Write as u64 => convert_syscall_result_to_ret_code(write_file(a, b, c)),
         n if n == SystemCall::Seek as u64 => convert_syscall_result_to_ret_code(scheduler::with_files(|files| files.seek(a, b as isize, c))),
         n if n == SystemCall::WorkerStatus as u64 || n == SystemCall::ProcessStatus as u64 => convert_syscall_result_to_ret_code(report(n, a, b)),
+        n if n == SystemCall::BoardStatus as u64 => convert_syscall_result_to_ret_code(report(n, a, b)),
         n if n == SystemCall::Gpio as u64 => convert_syscall_result_to_ret_code(crate::bcm2711::header(a, b)),
         n if n == SystemCall::ProcessId as u64 => process_id(a),
         n if n == SystemCall::GetSystemTime as u64 => (timer::ticks() * 1000 / timer::HZ) as isize,
