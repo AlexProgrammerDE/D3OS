@@ -12,8 +12,8 @@ use syscall::SystemCall;
 use syscall::return_vals::Errno;
 use syscall::return_vals::{SyscallResult, convert_syscall_result_to_ret_code};
 
-fn open(address: usize, flags: usize) -> SyscallResult {
-    // Open takes a NUL-terminated path. Stop at the terminator even if
+fn path_call(call: u64, address: usize, flags: usize) -> SyscallResult {
+    // Path calls take a NUL-terminated string. Stop at the terminator even if
     // the next page is unmapped.
     let mut path = [0u8; 256];
     for i in 0..path.len() {
@@ -24,7 +24,12 @@ fn open(address: usize, flags: usize) -> SyscallResult {
         let byte = unsafe { (ptr as *const u8).read() };
         if byte == 0 {
             let name = core::str::from_utf8(&path[..i]).map_err(|_| Errno::EBADSTR)?;
-            return scheduler::with_files(|files| files.open(name, flags));
+            return match call {
+                n if n == SystemCall::MkDir as u64 => vfs::create(name, true),
+                n if n == SystemCall::Touch as u64 => vfs::create(name, false),
+                n if n == SystemCall::Unlink as u64 => vfs::remove(name),
+                _ => scheduler::with_files(|files| files.open(name, flags)),
+            };
         }
         path[i] = byte;
     }
@@ -35,9 +40,16 @@ fn read(fd: usize, address: usize, len: usize) -> SyscallResult {
     if len == 0 || !user_access(address, len, true) {
         return Err(Errno::EINVAL);
     }
-    let bytes = scheduler::with_files(|files| files.read(fd, len))?;
-    unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), address as *mut u8, bytes.len()) };
-    Ok(bytes.len())
+    let output = unsafe { core::slice::from_raw_parts_mut(address as *mut u8, len) };
+    scheduler::with_files(|files| files.read(fd, output))
+}
+
+fn write_file(fd: usize, address: usize, len: usize) -> SyscallResult {
+    if len == 0 || !user_access(address, len, false) {
+        return Err(Errno::EINVAL);
+    }
+    let input = unsafe { core::slice::from_raw_parts(address as *const u8, len) };
+    scheduler::with_files(|files| files.write(fd, input))
 }
 
 fn readdir(fd: usize, address: usize, len: usize) -> SyscallResult {
@@ -141,11 +153,14 @@ extern "C" fn handle_user_sync(frame: &mut ExceptionFrame, esr: u64) -> usize {
         }
         n if n == SystemCall::ProcessExecuteBinary as u64 => convert_syscall_result_to_ret_code(execute(a, b)),
         n if n == SystemCall::ThreadJoin as u64 => return scheduler::join(frame, a),
-        n if n == SystemCall::Open as u64 => convert_syscall_result_to_ret_code(open(a, b)),
+        n if n == SystemCall::Open as u64 || n == SystemCall::MkDir as u64 || n == SystemCall::Touch as u64 || n == SystemCall::Unlink as u64 => {
+            convert_syscall_result_to_ret_code(path_call(n, a, b))
+        }
         n if n == SystemCall::Read as u64 => convert_syscall_result_to_ret_code(read(a, b, c)),
         n if n == SystemCall::Readdir as u64 => convert_syscall_result_to_ret_code(readdir(a, b, c)),
         n if n == SystemCall::Close as u64 => convert_syscall_result_to_ret_code(scheduler::with_files(|files| files.close(a))),
-        n if n == SystemCall::Write as u64 => Errno::ERDONLY as isize,
+        n if n == SystemCall::Write as u64 => convert_syscall_result_to_ret_code(write_file(a, b, c)),
+        n if n == SystemCall::Seek as u64 => convert_syscall_result_to_ret_code(scheduler::with_files(|files| files.seek(a, b as isize, c))),
         n if n == SystemCall::WorkerStatus as u64 || n == SystemCall::ProcessStatus as u64 => convert_syscall_result_to_ret_code(report(n, a, b)),
         n if n == SystemCall::ProcessId as u64 => process_id(a),
         n if n == SystemCall::GetSystemTime as u64 => (timer::ticks() * 1000 / timer::HZ) as isize,

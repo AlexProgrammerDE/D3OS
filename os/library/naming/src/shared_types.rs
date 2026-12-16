@@ -19,6 +19,8 @@ bitflags! {
         const EXCLUSIVE = 8;
         const DIRECTORY = 16;
         const WRITEONLY = 32; // relevant for pipes
+        #[cfg(all(target_arch = "aarch64", target_os = "none"))]
+        const TRUNCATE = 64;
     }
 }
 

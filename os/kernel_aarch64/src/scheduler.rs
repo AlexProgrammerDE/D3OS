@@ -174,7 +174,11 @@ fn resume(next: &Thread, from_user: bool) -> usize {
 
 pub fn exit() -> usize {
     let mut queue = RUN_QUEUE.lock();
-    let id = queue[0].process.as_ref().unwrap().id;
+    let exiting = queue[0].process.as_mut().unwrap();
+    // Close handles before waking the parent, even if the kernel stack
+    // must stay allocated until after the exception return.
+    exiting.files = Default::default();
+    let id = exiting.id;
     for parent in queue.iter_mut().filter_map(|thread| thread.process.as_mut()) {
         if parent.waiting && parent.child == Some(id) {
             parent.waiting = false;

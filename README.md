@@ -71,7 +71,23 @@ Wait for the `d3os> ` prompt before you type. Use `help` to list commands and `t
 
 The kernel mounts the initial RAM disk as a read-only file system. Use `ls` to list programs in `/bin`, `ls /` to list the root directory, and `cat /etc/motd` to read the welcome message. Relative paths start at the root. The file system rejects `..` components.
 
-Each process can open up to eight files or directories. Each open handle has its own read position. The shell uses the D3OS `Open`, `Read`, `Readdir`, and `Close` system calls. A read returns zero bytes at the end of a file.
+Use `/tmp` for writable files. It works even if the initial RAM disk is missing. All processes share its contents. Files survive a shell restart but disappear when the kernel restarts. The kernel limits `/tmp` to 64 entries, including subdirectories, and 4096 bytes per file.
+
+Try these commands at the serial prompt.
+
+```text
+mkdir /tmp/demo
+touch /tmp/demo/note
+write /tmp/demo/note Hello world
+seek /tmp/demo/note 6 D3OS!
+cat /tmp/demo/note
+rm /tmp/demo/note
+rm /tmp/demo
+```
+
+The example prints `Hello D3OS!`. The `write` command replaces the file contents and adds a newline. The `seek` command counts bytes from zero. With text, it overwrites bytes at that position. Without text, it prints the rest of the file. Use `rm` for closed files and empty directories.
+
+Each process can open up to eight files or directories. Each handle has its own position. The shell uses `Open`, `Read`, `Write`, `Seek`, `Readdir`, `Close`, `MkDir`, `Touch`, and `Unlink`. A read returns zero bytes at the end of a file.
 
 The shell reads UART0 through `TerminalReadInput` in raw mode. If no byte is ready, the shell yields its time slice. It accepts up to 128 printable ASCII characters per line. Use Backspace to correct a typo. Programs run one at a time without arguments.
 

@@ -37,6 +37,40 @@ def exchange(vm, data=b"", *, expect_fault=False):
     return text
 
 
+def ram_files(vm):
+    def command(line, output=""):
+        assert exchange(vm, line.encode() + b"\r") == line + "\n" + output
+
+    command("ls /tmp")
+    command("mkdir /tmp/demo")
+    assert "Already exists" in exchange(vm, b"mkdir /tmp/demo\r")
+    command("touch /tmp/demo/note")
+    command("cat /tmp/demo/note")
+    command("ls /tmp/demo", "note\n")
+    command("write /tmp/demo/note Hello world")
+    command("touch /tmp/demo/note")
+    command("seek /tmp/demo/note 6", "world\n")
+    command("seek /tmp/demo/note 6 D3OS!")
+    command("cat /tmp/demo/note", "Hello D3OS!\n")
+    assert "Directory not empty" in exchange(vm, b"rm /tmp/demo\r")
+    assert "Invalid path" in exchange(vm, b"seek /tmp/demo/note -1\r")
+    assert "limit reached" in exchange(vm, b"seek /tmp/demo/note 4096 x\r")
+    command("cat /tmp/demo/note", "Hello D3OS!\n")
+    command("write /tmp/demo/note ok")
+    command("cat /tmp/demo/note", "ok\n")
+    command("seek /tmp/demo/note 5 x")
+    command("cat /tmp/demo/note", "ok\n\0\0x")
+    command("rm /tmp/demo/note")
+    assert "No such file" in exchange(vm, b"cat /tmp/demo/note\r")
+    command("rm /tmp/demo")
+    command("ls /tmp")
+    command("write /tmp/session keep")
+    assert "Read-only" in exchange(vm, b"write /etc/motd forbidden\r")
+    assert "Read-only" in exchange(vm, b"rm /bin/hello\r")
+    assert "Read-only" in exchange(vm, b"rm /tmp\r")
+    assert "Invalid path" in exchange(vm, b"touch /tmp/../escape\r")
+
+
 def check_boot(vm, source, heap):
     boot = exchange(vm)
     assert "Exception level: EL1\n" in boot
@@ -68,7 +102,7 @@ def check_boot(vm, source, heap):
 
     assert "run NAME" in exchange(vm, b"helx\x7fp\r\n")
     assert exchange(vm, b"ls\n") == "ls\nhello\nuptime\n"
-    assert exchange(vm, b"ls /\r") == "ls /\nbin/\netc/\n"
+    assert exchange(vm, b"ls /\r") == "ls /\nbin/\netc/\ntmp/\n"
     assert exchange(vm, b"ls etc/\r") == "ls etc/\nmotd\n"
     motd = (Path(__file__).parents[1] / "initrd/etc/motd").read_text()
     for path in ("/etc/motd", "etc/motd"):
@@ -88,8 +122,10 @@ def check_boot(vm, source, heap):
     assert re.search(r"Uptime: \d+\.\d{3} s\nEL0 process 6 exited\n$", uptime)
 
     assert exchange(vm, b"ps\r") == "ps\nPID  Process\n3    shell\n"
+    ram_files(vm)
     restart = exchange(vm, b"exit\r")
     assert "EL0 process 3 exited\nRestarting shell\nD3OS shell (PID 7)" in restart
+    assert exchange(vm, b"cat /tmp/session\r") == "cat /tmp/session\nkeep\n"
     assert "EL0 process 8 exited" in exchange(vm, b"hello\r")
 
 
@@ -124,6 +160,8 @@ def child_fault(vm):
 
 def no_archive(vm):
     assert "Missing or invalid initrd" in exchange(vm)
+    assert exchange(vm, b"write /tmp/file hello\r") == "write /tmp/file hello\n"
+    assert exchange(vm, b"cat /tmp/file\r") == "cat /tmp/file\nhello\n"
     assert "No initrd available" in exchange(vm, b"ls\r")
     assert "No initrd available" in exchange(vm, b"cat /etc/motd\r")
     assert "Thread 2:" in exchange(vm, b"threads\r")

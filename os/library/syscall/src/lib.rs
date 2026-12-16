@@ -77,6 +77,8 @@ pub enum SystemCall {
     InitrdList, // Reserved for the original Pi shell. New shells use Readdir.
     #[cfg(all(target_arch = "aarch64", target_os = "none"))]
     WorkerStatus,
+    #[cfg(all(target_arch = "aarch64", target_os = "none"))]
+    Unlink,
 }
 
 pub const NUM_SYSCALLS: usize = mem::variant_count::<SystemCall>() as usize;

@@ -3,7 +3,7 @@
 #![no_main]
 
 use core::fmt::{self, Write};
-use naming::shared_types::{FileType, OpenOptions, RawDirent};
+use naming::shared_types::{FileType, OpenOptions, RawDirent, SeekOrigin};
 use syscall::{
     SystemCall::{self, *},
     return_vals::Errno,
@@ -130,43 +130,98 @@ fn cat(uart: &mut Console, fd: usize) -> Result<(), Errno> {
     }
 }
 
-fn file_command(uart: &mut Console, path: &str, directory: bool) {
+fn file_command(uart: &mut Console, command: &str, args: &str) -> Result<(), Errno> {
+    let (path, rest) = args.split_once(' ').unwrap_or((args, ""));
+    let rest = rest.trim_start();
+    if path.is_empty() || (!matches!(command, "write" | "seek") && !rest.is_empty()) {
+        return Err(Errno::EINVAL);
+    }
     let mut name = [0u8; 129];
     name[..path.len()].copy_from_slice(path.as_bytes());
-    let flags = if directory { OpenOptions::DIRECTORY } else { OpenOptions::READONLY };
-    let result = syscall(Open, &[name.as_ptr() as usize, flags.bits()]).and_then(|fd| {
-        let result = if directory { list(uart, fd) } else { cat(uart, fd) };
-        syscall(Close, &[fd])?;
-        result
-    });
-    if let Err(error) = result {
-        let message = match error {
-            Errno::ENOENT => "No such file or directory",
-            Errno::ENOTDIR => "Not a directory",
-            Errno::EISDIR => "Is a directory",
-            Errno::ENOHANDLES => "No initrd available",
-            Errno::EINVAL => "Invalid path",
-            _ => "Cannot read file",
-        };
-        let _ = writeln!(uart, "{path}: {message}");
-    }
+    let ptr = name.as_ptr() as usize;
+    let mut offset = None;
+    let mut text = None;
+    let flags = match command {
+        "mkdir" => return syscall(MkDir, &[ptr]).map(|_| ()),
+        "touch" => return syscall(Touch, &[ptr]).map(|_| ()),
+        "rm" => return syscall(Unlink, &[ptr]).map(|_| ()),
+        "ls" => OpenOptions::DIRECTORY,
+        "write" => {
+            if rest.is_empty() {
+                return Err(Errno::EINVAL);
+            }
+            text = Some(rest);
+            OpenOptions::READWRITE | OpenOptions::CREATE | OpenOptions::TRUNCATE
+        }
+        "seek" => {
+            let (position, patch) = rest.split_once(' ').unwrap_or((rest, ""));
+            offset = Some(position.parse::<usize>().map_err(|_| Errno::EINVAL)?);
+            if patch.is_empty() {
+                OpenOptions::READONLY
+            } else {
+                text = Some(patch.trim_start());
+                OpenOptions::READWRITE
+            }
+        }
+        _ => OpenOptions::READONLY,
+    };
+    let fd = syscall(Open, &[ptr, flags.bits()])?;
+    let result = (|| {
+        if let Some(position) = offset {
+            syscall(Seek, &[fd, position, SeekOrigin::Start as usize])?;
+        }
+        if let Some(text) = text {
+            syscall(Write, &[fd, text.as_ptr() as usize, text.len()])?;
+            if command == "write" {
+                syscall(Write, &[fd, b"\n".as_ptr() as usize, 1])?;
+            }
+            Ok(())
+        } else if command == "ls" {
+            list(uart, fd)
+        } else {
+            cat(uart, fd)
+        }
+    })();
+    syscall(Close, &[fd])?;
+    result
+}
+
+fn file_error(uart: &mut Console, path: &str, error: Errno) {
+    let message = match error {
+        Errno::ENOENT => "No such file or directory",
+        Errno::ENOTDIR => "Not a directory",
+        Errno::EISDIR => "Is a directory",
+        Errno::ENOHANDLES => "No initrd available",
+        Errno::EINVAL => "Invalid path or arguments",
+        Errno::ERDONLY => "Read-only file system",
+        Errno::EEXIST => "Already exists",
+        Errno::ENOTEMPTY => "Directory not empty",
+        Errno::EBUSY => "File is in use",
+        Errno::ENOMEM => "RAM file system limit reached",
+        _ => "File operation failed",
+    };
+    let _ = writeln!(uart, "{path}: {message}");
 }
 
 fn execute(uart: &mut Console, command: &str) {
+    let (verb, args) = command.split_once(' ').unwrap_or((command, ""));
+    if matches!(verb, "ls" | "cat" | "mkdir" | "touch" | "rm" | "write" | "seek") {
+        let args = if verb == "ls" && args.is_empty() { "/bin" } else { args.trim_start() };
+        if let Err(error) = file_command(uart, verb, args) {
+            file_error(uart, args.split(' ').next().unwrap_or_default(), error);
+        }
+        return;
+    }
     match command {
         "" => {}
         "help" => {
             let _ = writeln!(uart, "help  ls [DIR]  cat FILE  ps  threads  echo TEXT  run NAME  exit");
+            let _ = writeln!(uart, "mkdir DIR  touch FILE  write FILE TEXT  seek FILE OFFSET [TEXT]  rm PATH");
+            let _ = writeln!(uart, "Use /tmp for writable files.");
             let _ = writeln!(uart, "You can also type a program name from ls.");
         }
         "threads" => report(uart, WorkerStatus),
         "ps" => report(uart, ProcessStatus),
-        "ls" => file_command(uart, "/bin", true),
-        _ if command.starts_with("ls ") => file_command(uart, command[3..].trim(), true),
-        "cat" => {
-            let _ = writeln!(uart, "Usage: cat FILE");
-        }
-        _ if command.starts_with("cat ") => file_command(uart, command[4..].trim(), false),
         "exit" => {
             syscall(ProcessExit, &[]).unwrap();
         }

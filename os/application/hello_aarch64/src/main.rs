@@ -3,7 +3,7 @@
 #![no_main]
 
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use naming::shared_types::OpenOptions;
+use naming::shared_types::{OpenOptions, SeekOrigin};
 use syscall::{SystemCall::*, return_vals::Errno, syscall};
 
 static OWNER: AtomicUsize = AtomicUsize::new(0);
@@ -31,6 +31,13 @@ pub extern "C" fn _start() -> ! {
     assert_eq!(syscall(Read, &[fd, 0x80000, 2]), Err(Errno::EINVAL));
     assert_eq!(syscall(Read, &[fd, ptr + 2, 2]), Ok(2));
     assert_eq!(&magic, b"\x7fELF");
+    assert_eq!(syscall(Seek, &[fd, (-2isize) as usize, SeekOrigin::Current as usize]), Ok(2));
+    assert_eq!(syscall(Seek, &[fd, (-3isize) as usize, SeekOrigin::Current as usize]), Err(Errno::EINVAL));
+    assert_eq!(syscall(Read, &[fd, ptr, 2]), Ok(2));
+    assert_eq!(&magic[..2], b"LF");
+    let end = syscall(Seek, &[fd, 0, SeekOrigin::End as usize]).unwrap();
+    assert!(end > 4);
+    assert_eq!(syscall(Read, &[fd, ptr, 4]), Ok(0));
     assert_eq!(syscall(Write, &[fd, ptr, 4]), Err(Errno::ERDONLY));
     assert_eq!(syscall(Close, &[fd]), Ok(0));
     assert_eq!(syscall(Read, &[fd, ptr, 4]), Err(Errno::EBADF));
