@@ -15,3 +15,5 @@ fdt = "0.1.5"
 linked_list_allocator = "0.10.6"
 spin = "0.12"
 syscall = { path = "../library/syscall", default-features = false }
+goblin = { version = "0.10", default-features = false, features = ["elf32", "elf64", "endian_fd"] }
+tar-no-std = "0.5"

@@ -64,6 +64,12 @@ pub unsafe fn enable(map: &MemoryMap) {
             LOW.0[block] = (block * BLOCK) as u64 | BLOCK_ENTRY | ACCESSED | INNER_SHAREABLE | PXN | UXN;
         }
 
+        if let Some(range) = &map.initrd {
+            for block in range.start / BLOCK..range.end.div_ceil(BLOCK) {
+                LOW.0[block] = (block * BLOCK) as u64 | BLOCK_ENTRY | ACCESSED | INNER_SHAREABLE | READ_ONLY | PXN | UXN;
+            }
+        }
+
         for addr in [GPIO_BASE, UART0_BASE, gic::DISTRIBUTOR, gic::CPU] {
             let base = addr & !(BLOCK - 1);
             HIGH.0[base / BLOCK % 512] = base as u64 | BLOCK_ENTRY | ACCESSED | DEVICE | PXN | UXN;
@@ -119,14 +125,32 @@ fn accessible(addr: usize, write: bool) -> bool {
     result & 1 == 0
 }
 
-// Root slot 1 is private to each process. Keep a guard page between the
-// shared read-only program and the private, non-executable stack.
+// One leaf table per process. Leave an unmapped page below the stack.
 pub const USER_CODE: usize = 1 << 30;
-pub const USER_TOP: usize = USER_CODE + 3 * PAGE;
+pub const USER_TOP: usize = USER_CODE + BLOCK;
+const STACK_PAGES: usize = 16;
+pub const IMAGE_END: usize = USER_TOP - (STACK_PAGES + 1) * PAGE;
 const EL0: u64 = 1 << 6;
+const USER_PAGE: u64 = TABLE_OR_PAGE | ACCESSED | INNER_SHAREABLE | EL0 | PXN;
 
-unsafe extern "C" {
-    static __user_start: u8;
+/// Query EL0 permissions in the active address space before accessing a
+/// syscall buffer. Only the current core can change these mappings.
+pub fn user_access(start: usize, len: usize, write: bool) -> bool {
+    if !(USER_CODE..USER_TOP).contains(&start) || len > USER_TOP - start {
+        return false;
+    }
+    (start / PAGE..(start + len).div_ceil(PAGE)).all(|page| {
+        let result: u64;
+        unsafe {
+            if write {
+                asm!("at s1e0w, {}", in(reg) page * PAGE, options(nostack));
+            } else {
+                asm!("at s1e0r, {}", in(reg) page * PAGE, options(nostack));
+            }
+            asm!("isb", "mrs {}, par_el1", out(reg) result, options(nostack));
+        }
+        result & 1 == 0
+    })
 }
 
 pub struct AddressSpace {
@@ -134,25 +158,48 @@ pub struct AddressSpace {
 }
 
 impl AddressSpace {
-    pub fn new() -> Self {
-        // Three translation tables and a stack. Clear all four pages before
-        // making them visible to the hardware or to a user process.
-        let pages = crate::frames::allocate(4).expect("Cannot allocate EL0 address space");
+    pub fn new(program: &crate::loader::Program<'_>) -> Self {
+        let count = 3 + STACK_PAGES + program.image_pages();
+        let pages = crate::frames::allocate(count).expect("Cannot allocate EL0 address space");
         let root = pages.address();
         let middle = root + PAGE;
         let leaf = middle + PAGE;
         let stack = leaf + PAGE;
-        let flags = TABLE_OR_PAGE | ACCESSED | INNER_SHAREABLE | EL0 | PXN;
+        let image = stack + STACK_PAGES * PAGE;
         unsafe {
-            core::ptr::write_bytes(root as *mut u8, 0, 4 * PAGE);
+            // Zero the tables, stack, segment padding and BSS before copying file data.
+            core::ptr::write_bytes(root as *mut u8, 0, count * PAGE);
             let table = &mut *(root as *mut Table);
             table.0[0] = ROOT.0[0];
             table.0[3] = ROOT.0[3];
             table.0[1] = middle as u64 | TABLE_OR_PAGE;
             (*(middle as *mut Table)).0[0] = leaf as u64 | TABLE_OR_PAGE;
             let entries = &mut *(leaf as *mut Table);
-            entries.0[0] = &raw const __user_start as u64 | flags | READ_ONLY;
-            entries.0[2] = stack as u64 | flags | UXN;
+            for i in 0..STACK_PAGES {
+                entries.0[512 - STACK_PAGES + i] = (stack + i * PAGE) as u64 | USER_PAGE | UXN;
+            }
+            for segment in program.segments() {
+                let offset = segment.address - USER_CODE;
+                core::ptr::copy_nonoverlapping(segment.data.as_ptr(), (image + offset) as *mut u8, segment.data.len());
+                let mut flags = USER_PAGE;
+                if !segment.writable {
+                    flags |= READ_ONLY;
+                }
+                if !segment.executable {
+                    flags |= UXN;
+                }
+                for i in offset / PAGE..(offset + segment.size).div_ceil(PAGE) {
+                    entries.0[i] = (image + i * PAGE) as u64 | flags;
+                }
+            }
+            // Publish the copied instructions before fetching via the EL0 alias.
+            let ctr: usize;
+            asm!("mrs {}, ctr_el0", out(reg) ctr, options(nostack));
+            let line = 4 << ((ctr >> 16) & 15);
+            for address in (image..root + count * PAGE).step_by(line) {
+                asm!("dc cvau, {}", in(reg) address, options(nostack));
+            }
+            asm!("dsb ish", "ic iallu", "dsb ish", "isb", options(nostack));
         }
         Self { pages }
     }

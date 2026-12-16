@@ -42,7 +42,7 @@ static RETIRED: Mutex<Option<Thread>> = Mutex::new(None);
 
 /// # Safety
 /// Call once on core 0 before enabling IRQs. Entry points must never return.
-pub unsafe fn init(entries: &[extern "C" fn(usize) -> !]) {
+pub unsafe fn init(program: Option<&crate::loader::Program<'_>>, entries: &[extern "C" fn(usize) -> !]) {
     let mut queue = RUN_QUEUE.lock();
     assert!(queue.is_empty());
     queue.push_back(Thread {
@@ -50,12 +50,14 @@ pub unsafe fn init(entries: &[extern "C" fn(usize) -> !]) {
         stack: None,
         process: None,
     });
-    for id in 1..=2 {
-        let process = Process {
-            id,
-            space: AddressSpace::new(),
-        };
-        queue.push_back(Thread::new(ExceptionFrame::user(), Some(process)));
+    if let Some(program) = program {
+        for id in 1..=2 {
+            let process = Process {
+                id,
+                space: AddressSpace::new(program),
+            };
+            queue.push_back(Thread::new(ExceptionFrame::user(program.entry), Some(process)));
+        }
     }
     for (index, &entry) in entries.iter().enumerate() {
         queue.push_back(Thread::new(ExceptionFrame::new(entry, index + 1), None));

@@ -79,13 +79,12 @@ pub const NUM_SYSCALLS: usize = mem::variant_count::<SystemCall>() as usize;
 
 ///
 /// Description:
-///    All syscalls are fired here. Parameters are passed in
-///    registers according to the AMD 64 bit ABI.
+///    Pass up to six arguments in the registers for the target architecture.
 ///
 /// Return: Result \
 ///    success >= 0 \
 ///    error, codes defined in consts.rs
-#[cfg(all(target_arch = "x86_64", feature = "userspace"))]
+#[cfg(all(feature = "userspace", any(target_arch = "x86_64", all(target_arch = "aarch64", target_os = "none"))))]
 pub fn syscall(call: SystemCall, args: &[usize]) -> SyscallResult {
     use core::arch::asm;
     use return_vals::convert_ret_code_to_syscall_result;
@@ -119,11 +118,26 @@ pub fn syscall(call: SystemCall, args: &[usize]) -> SyscallResult {
             clobber_abi("system"));
     }
 
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        asm!(
+            "svc #0",
+            in("x8") call as usize,
+            inlateout("x0") a0 => ret_code,
+            in("x1") a1,
+            in("x2") a2,
+            in("x3") a3,
+            in("x4") a4,
+            in("x5") a5,
+            options(nostack)
+        );
+    }
+
     convert_ret_code_to_syscall_result(ret_code)
 }
 
 /// Only needed to run tests on non-x86_64 architectures (e.g. Apple Silicon).
-#[cfg(not(all(target_arch = "x86_64", feature = "userspace")))]
+#[cfg(not(all(feature = "userspace", any(target_arch = "x86_64", all(target_arch = "aarch64", target_os = "none")))))]
 pub fn syscall(_call: SystemCall, _args: &[usize]) -> SyscallResult {
     use crate::return_vals::Errno;
 

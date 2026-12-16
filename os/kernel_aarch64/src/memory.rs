@@ -11,6 +11,7 @@ pub struct MemoryMap {
     pub source: &'static str,
     pub ram_bytes: usize,
     usable: [bool; BLOCKS],
+    pub initrd: Option<core::ops::Range<usize>>,
 }
 
 impl MemoryMap {
@@ -23,6 +24,7 @@ impl MemoryMap {
             source: "ATAG",
             ram_bytes: 0,
             usable: [false; BLOCKS],
+            initrd: None,
         };
         let ptr = addr as *const u32;
         if unsafe { ptr.read() } == 0xd00dfeed_u32.to_be() {
@@ -49,9 +51,19 @@ impl MemoryMap {
                     assert_eq!(words, 4);
                     map.add_ram(unsafe { tag.add(3).read() } as usize, unsafe { tag.add(2).read() } as usize);
                 }
+                if kind == 0x5442_0005 {
+                    assert_eq!(words, 4);
+                    let start = unsafe { tag.add(2).read() } as usize;
+                    let size = unsafe { tag.add(3).read() } as usize;
+                    map.initrd = Some(start..start + size);
+                }
                 offset += words;
             }
             map.reserve(addr, (offset + 2) * 4);
+        }
+        if let Some(range) = map.initrd.clone() {
+            assert!(range.start >= BLOCK && range.end <= BLOCKS * BLOCK && !range.is_empty(), "Invalid initrd range");
+            map.reserve(range.start, range.len());
         }
         // The linker keeps the image, tables and boot stack in block zero.
         map.usable[0] = false;
@@ -82,7 +94,7 @@ impl MemoryMap {
             && let Some(start) = chosen.property("linux,initrd-start").and_then(|p| p.as_usize())
         {
             let end = chosen.property("linux,initrd-end").and_then(|p| p.as_usize()).expect("Missing initrd end");
-            self.reserve(start, end.checked_sub(start).expect("Invalid initrd range"));
+            self.initrd = Some(start..end);
         }
     }
 

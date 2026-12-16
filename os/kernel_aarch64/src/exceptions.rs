@@ -14,10 +14,10 @@ pub struct ExceptionFrame {
 }
 
 impl ExceptionFrame {
-    pub fn user() -> Self {
+    pub fn user(entry: usize) -> Self {
         Self {
             x: [0; 31],
-            elr: crate::mmu::USER_CODE as u64,
+            elr: entry as u64,
             spsr: 0x340, // EL0t, IRQs enabled
             user_sp: crate::mmu::USER_TOP as u64,
         }

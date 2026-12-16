@@ -9,6 +9,7 @@ mod bcm2711;
 mod boot;
 mod exceptions;
 mod frames;
+mod loader;
 mod memory;
 mod mmu;
 mod scheduler;
@@ -37,8 +38,25 @@ extern "C" fn kernel_main(boot_data: usize) -> ! {
     frames::verify();
     let _ = writeln!(uart, "Kernel heap at {heap:#x}");
 
-    // The boot thread reports progress after the user programs run.
-    unsafe { scheduler::init(&[worker as extern "C" fn(usize) -> !; WORKERS.len()]) };
+    let program = map.initrd.as_ref().and_then(|range| {
+        // The boot mapping keeps the reserved archive read-only.
+        let archive = unsafe { core::slice::from_raw_parts(range.start as *const u8, range.len()) };
+        match loader::Program::load(archive) {
+            Ok(program) => {
+                let _ = writeln!(uart, "Loaded bin/hello from initrd at entry {:#x}", program.entry);
+                Some(program)
+            }
+            Err(reason) => {
+                let _ = writeln!(uart, "Cannot load bin/hello: {reason}");
+                None
+            }
+        }
+    });
+    if map.initrd.is_none() {
+        let _ = writeln!(uart, "No initrd, starting kernel threads only");
+    }
+    unsafe { scheduler::init(program.as_ref(), &[worker as extern "C" fn(usize) -> !; WORKERS.len()]) };
+    drop(program);
     timer::start();
     let mut last_report = 0;
     loop {

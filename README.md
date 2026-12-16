@@ -71,22 +71,25 @@ The kernel enables the memory management unit (MMU) and both instruction and dat
 
 The kernel reads the RAM layout from the firmware device tree or from QEMU boot tags (ATAGs). It uses only complete, unreserved 2 MiB blocks in the first GiB of RAM. The page allocator supplies 4 KiB pages and reserves 1 MiB for the kernel heap.
 
-At startup, two processes run the embedded `hello.S` program at EL0. They share a read-only code page. Each process has its own page tables and a private 4 KiB stack. The program uses `svc #0` with the D3OS system call number in `x8`. The kernel supports `ProcessId`, `GetSystemTime`, `TerminalWriteOutput`, and `ProcessExit`.
+The build compiles the Rust application in `os/application/hello_aarch64` separately. It packs the executable as `bin/hello` in an uncompressed TAR archive. QEMU passes the archive to the kernel with `-initrd`. The loader accepts static, little-endian AArch64 ELF executables with separate pages for code, constants, and writable data.
 
-Install GNU `timeout` and the device tree compiler (`dtc`) to run the QEMU test. It boots both ways and checks EL1, the MMU, cache settings, page permissions, memory reservations, and allocation. It also checks that both user processes finish and both kernel workers continue in order.
+At startup, the kernel runs two copies of `bin/hello` at EL0. Each process has private page tables, data, and a 64 KiB stack. The program uses the D3OS `syscall` library. The kernel supports `ProcessId`, `GetSystemTime`, `TerminalWriteOutput`, and `ProcessExit`. If the archive is missing or the executable is invalid, only the kernel threads run.
+
+Install GNU `timeout` and the device tree compiler (`dtc`) to run the QEMU test. It checks both boot paths, memory protection, process isolation, and scheduling. It also checks that the kernel rejects an invalid entry point.
 ```bash
 cargo make --no-workspace test-rpi4
 ```
 
-To only build the raw kernel image _loader/kernel8.img_, run:
+To build _loader/kernel8.img_ and _loader/initrd-rpi4.tar_ without starting QEMU, run:
 ```bash
 cargo make --no-workspace image-rpi4
 ```
 
-To boot it on a real Raspberry Pi 4, copy _kernel8.img_ to the boot partition of a Raspberry Pi OS SD card and add these lines to _config.txt_:
+For a Raspberry Pi 4, copy both files to the boot partition of a test SD card with Raspberry Pi firmware. Set these options in _config.txt_. The [initramfs directive](https://www.raspberrypi.com/documentation/computers/config_txt.html#initramfs) loads the archive at 128 MiB.
 ```
 arm_64bit=1
 kernel=kernel8.img
+initramfs initrd-rpi4.tar 0x08000000
 enable_uart=1
 dtoverlay=disable-bt
 ```

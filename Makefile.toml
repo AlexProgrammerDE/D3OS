@@ -15,8 +15,9 @@ QEMU_DISPLAY = { source = "${CARGO_MAKE_RUST_TARGET_OS}", default_value = "gtk,g
 QEMU_VIRTIO_DEVICE = { source = "${CARGO_MAKE_RUST_TARGET_OS}", default_value = "virtio-vga-gl", mapping = { "macos" = "virtio-vga" } }
 RUSTFLAGS="--cfg getrandom_backend=\"rdrand\""
 # The aarch64 kernel has its own build tasks (see "Raspberry Pi 4 tasks" below)
-CARGO_MAKE_WORKSPACE_SKIP_MEMBERS = ["os/kernel_aarch64"]
+CARGO_MAKE_WORKSPACE_SKIP_MEMBERS = ["os/kernel_aarch64", "os/application/hello_aarch64"]
 AARCH64_TARGET = "aarch64-unknown-none-softfloat"
+AARCH64_INITRD = "${BOOTLOADER_DIRECTORY}/initrd-rpi4.tar"
 AARCH64_KERNEL_IMAGE = "${BOOTLOADER_DIRECTORY}/kernel8.img"
 
 [env.development]
@@ -196,6 +197,7 @@ dependencies = [ "image-rpi4" ]
 args = [
     "-machine", "raspi4b",
     "-kernel", "${AARCH64_KERNEL_IMAGE}",
+    "-initrd", "${AARCH64_INITRD}",
     "-display", "none",
     "-serial", "stdio",
 ]
@@ -203,18 +205,24 @@ args = [
 [tasks.test-rpi4]
 dependencies = [ "image-rpi4" ]
 command = "sh"
-args = [ "os/kernel_aarch64/tests/boot.sh", "${AARCH64_KERNEL_IMAGE}" ]
+args = [ "os/kernel_aarch64/tests/boot.sh", "${AARCH64_KERNEL_IMAGE}", "${AARCH64_INITRD}" ]
 
 [tasks.compile-rpi4]
 command = "cargo"
-args = [ "build", "-p", "kernel_aarch64", "-Z", "build-std=core,alloc", "-Z", "build-std-features=compiler-builtins-mem", "--target", "${AARCH64_TARGET}", "--profile", "${AARCH64_CARGO_PROFILE}" ]
+args = [ "build", "-p", "kernel_aarch64", "-p", "hello_aarch64", "-Z", "build-std=core,alloc", "-Z", "build-std-features=compiler-builtins-mem", "--target", "${AARCH64_TARGET}", "--profile", "${AARCH64_CARGO_PROFILE}" ]
 
 # kernel8.img is the raw binary that the Raspberry Pi firmware loads from the boot partition
 [tasks.image-rpi4]
 script = '''
+set -e
 SYSROOT="$(rustc --print sysroot)"
 HOST="$(rustc -vV | sed -n 's/^host: //p')"
-"${SYSROOT}/lib/rustlib/${HOST}/bin/llvm-objcopy" -O binary "${AARCH64_BUILD_DIRECTORY}/kernel_aarch64" "${AARCH64_KERNEL_IMAGE}"
+OBJCOPY="${SYSROOT}/lib/rustlib/${HOST}/bin/llvm-objcopy"
+STAGE="${AARCH64_BUILD_DIRECTORY}/initrd"
+mkdir -p "$STAGE/bin"
+"$OBJCOPY" --strip-all "${AARCH64_BUILD_DIRECTORY}/hello_aarch64" "$STAGE/bin/hello"
+"${TAR}" -cf "${AARCH64_INITRD}" -C "$STAGE" bin/hello
+"$OBJCOPY" -O binary "${AARCH64_BUILD_DIRECTORY}/kernel_aarch64" "${AARCH64_KERNEL_IMAGE}"
 '''
 dependencies = [ "compile-rpi4" ]
 
@@ -298,6 +306,7 @@ args = [ "-rf",
     "${CARGO_MAKE_WORKSPACE_WORKING_DIRECTORY}/hdd.img",
     "${BOOTLOADER_DIRECTORY}/kernel.elf",
     "${AARCH64_KERNEL_IMAGE}",
+    "${AARCH64_INITRD}",
     "${BOOTLOADER_DIRECTORY}/initrd.tar",
     "${INITRD_DIRECTORY}/bin",
     "RELEASEX64_OVMF.fd",

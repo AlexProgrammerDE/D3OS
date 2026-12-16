@@ -540,6 +540,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hello_aarch64"
+version = "0.1.0"
+dependencies = [
+ "syscall",
+]
+
+[[package]]
 name = "helloc"
 version = "0.1.0"
 dependencies = [
@@ -697,9 +704,11 @@ name = "kernel_aarch64"
 version = "0.1.0"
 dependencies = [
  "fdt",
+ "goblin",
  "linked_list_allocator",
  "spin 0.12.2",
  "syscall",
+ "tar-no-std",
 ]
 
 [[package]]

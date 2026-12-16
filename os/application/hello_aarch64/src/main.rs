@@ -1,0 +1,36 @@
+//! Exercise the D3OS syscall ABI and private EL0 memory across preemption.
+#![no_std]
+#![no_main]
+
+use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use syscall::{SystemCall::*, return_vals::Errno, syscall};
+
+static OWNER: AtomicUsize = AtomicUsize::new(0);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _start() -> ! {
+    let mut id = 0u128;
+    syscall(ProcessId, &[&raw mut id as usize]).unwrap();
+    assert_ne!(id, 0);
+    assert_eq!(OWNER.swap(id as usize, Relaxed), 0);
+
+    let start = syscall(GetSystemTime, &[]).unwrap();
+    while syscall(GetSystemTime, &[]).unwrap() == start {}
+    assert_eq!(OWNER.load(Relaxed), id as usize);
+
+    assert_eq!(syscall(ProcessId, &[usize::MAX - 7]), Err(Errno::EINVAL));
+    assert_eq!(syscall(TerminalWriteOutput, &[0x80000, 1]), Err(Errno::EINVAL));
+    assert_eq!(syscall(ProcessCount, &[]), Err(Errno::ENOTSUP));
+
+    let message = b"Hello from Rust in D3OS EL0!\r\n";
+    assert_eq!(syscall(ProcessId, &[message.as_ptr() as usize]), Err(Errno::EINVAL));
+    let written = syscall(TerminalWriteOutput, &[message.as_ptr() as usize, message.len()]).unwrap();
+    assert_eq!(written, message.len());
+    syscall(ProcessExit, &[]).unwrap();
+    unreachable!()
+}
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    unsafe { core::arch::asm!("brk #0", options(noreturn)) }
+}

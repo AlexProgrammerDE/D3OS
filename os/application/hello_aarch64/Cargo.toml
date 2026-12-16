@@ -1,0 +1,13 @@
+[package]
+edition = "2024"
+name = "hello_aarch64"
+version = "0.1.0"
+
+[[bin]]
+name = "hello_aarch64"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+syscall = { path = "../../library/syscall" }

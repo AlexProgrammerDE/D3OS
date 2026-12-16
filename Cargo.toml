@@ -7,6 +7,7 @@ members = [
     "os/application/about",
     "os/application/doom",
     "os/application/hello",
+    "os/application/hello_aarch64",
     "os/application/helloc",
     "os/application/shell",
     "os/application/uptime",
