@@ -21,7 +21,14 @@ struct Input {
     keyboard: Option<Keyboard>,
 }
 
+use bcm2711_hal::xhci::msd::MassStorage;
+struct Storage {
+    index: usize,
+    disk: MassStorage,
+    sectors: u64,
+}
 struct Bus {
+    storage: Option<Storage>,
     inputs: alloc::vec::Vec<Input>,
     keys: VecDeque<u8>,
     mouse: Mouse,
@@ -73,7 +80,19 @@ pub fn init() -> Result<(), &'static str> {
             }
         }
     }
+    let storage = devices.iter().enumerate().find_map(|(index, device)| {
+        let dev = device.as_ref()?;
+        let mut disk = MassStorage::find(dev)?;
+        let _ = disk.test_unit_ready(&mut host, dev);
+        let (last, size) = disk.read_capacity(&mut host, dev).ok()?;
+        (size == 512 && last != u32::MAX).then_some(Storage {
+            index,
+            disk,
+            sectors: u64::from(last) + 1,
+        })
+    });
     *BUS.lock() = Some(Bus {
+        storage,
         host,
         devices,
         inputs,
@@ -96,6 +115,26 @@ pub fn status() -> String {
         let _ = writeln!(output, "Mouse: {} {} buttons {}", bus.mouse.x, bus.mouse.y, bus.mouse.buttons);
     }
     output
+}
+
+pub fn capacity() -> Option<u64> {
+    Some(BUS.lock().as_ref()?.storage.as_ref()?.sectors)
+}
+
+pub fn transfer(lba: u32, buffer: &mut [u8; 512], store: bool) -> Result<(), ()> {
+    let mut lock = BUS.lock();
+    let bus = lock.as_mut().ok_or(())?;
+    let storage = bus.storage.as_mut().ok_or(())?;
+    if u64::from(lba) >= storage.sectors {
+        return Err(());
+    }
+    let dev = bus.devices[storage.index].as_ref().ok_or(())?;
+    if store {
+        storage.disk.write_blocks(&mut bus.host, dev, lba, 512, buffer)
+    } else {
+        storage.disk.read_blocks(&mut bus.host, dev, lba, 512, buffer)
+    }
+    .map_err(|_| ())
 }
 
 pub fn input() -> Option<u8> {

@@ -214,10 +214,24 @@ impl Card {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Medium {
+    Sd(Card),
+    Usb,
+}
+impl Medium {
+    fn transfer(self, sector: u32, buffer: &mut [u8; 512], store: bool) -> Result<(), ()> {
+        match self {
+            Self::Sd(card) => card.transfer(sector, buffer, store),
+            Self::Usb => crate::usb::transfer(sector, buffer, store),
+        }
+    }
+}
+
 /// A validated sector window. All FAT offsets are relative to its start.
 #[derive(Clone, Copy)]
 pub struct Partition {
-    card: Card,
+    card: Medium,
     pub start: u32,
     sectors: u32,
 }
@@ -237,6 +251,14 @@ fn data_sectors(boot: &[u8; 512]) -> Option<u32> {
 impl Partition {
     pub fn discover(host: Host) -> Result<Self, ()> {
         let card = Card::init(host)?;
+        Self::scan(Medium::Sd(card), card.sectors)
+    }
+
+    pub fn usb() -> Result<Self, ()> {
+        Self::scan(Medium::Usb, crate::usb::capacity().ok_or(())?)
+    }
+
+    fn scan(card: Medium, capacity: u64) -> Result<Self, ()> {
         let mut mbr = [0; 512];
         card.transfer(0, &mut mbr, false)?;
         if mbr[510..] != [0x55, 0xaa] {
@@ -246,7 +268,7 @@ impl Partition {
         if entries.iter().all(|e| e[4] == 0) {
             // Preserve the original unpartitioned QEMU image format.
             let sectors = data_sectors(&mbr).ok_or(())?;
-            if u64::from(sectors) > card.sectors {
+            if u64::from(sectors) > capacity {
                 return Err(());
             }
             return Ok(Self { card, start: 0, sectors });
@@ -263,7 +285,7 @@ impl Partition {
             let start = le32(&entry[8..12]);
             let count = le32(&entry[12..16]);
             let end = u64::from(start) + u64::from(count);
-            if start == 0 || count == 0 || end > card.sectors || !matches!(entry[0], 0 | 0x80) || entry[4] == 0xee {
+            if start == 0 || count == 0 || end > capacity || !matches!(entry[0], 0 | 0x80) || entry[4] == 0xee {
                 return Err(());
             }
             if ranges[..i].iter().any(|r| r.start < end && u64::from(start) < r.end) {

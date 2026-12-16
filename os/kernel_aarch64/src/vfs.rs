@@ -69,6 +69,9 @@ pub fn mount(archive: Option<TarArchiveRef<'static>>, sd: bool) -> bool {
     if !fs.has_archive {
         fs.nodes.truncate(1);
     }
+    if volume::mount_usb() {
+        fs.nodes.push(Some(Node::new(ROOT, "usb", Data::Directory)));
+    }
     if sd {
         fs.nodes.push(Some(Node::new(ROOT, "sd", Data::Directory)));
     }
@@ -101,7 +104,7 @@ impl Tree {
             }
             let filename = entry.filename();
             let path = filename.as_str().map_err(|_| Errno::EBADSTR)?;
-            if path == "tmp" || path.starts_with("tmp/") || path == "sd" || path.starts_with("sd/") {
+            if path == "usb" || path.starts_with("usb/") || path == "tmp" || path.starts_with("tmp/") || path == "sd" || path.starts_with("sd/") {
                 continue;
             }
             let mut parts = path.split('/').peekable();
@@ -216,7 +219,7 @@ pub fn remove(path: &str) -> SyscallResult {
         // FAT has short-name aliases. Do not unlink while a descriptor
         // could still refer to the same entry through a different path.
         let fs = tree();
-        if fs.node(fs.lookup("/sd")?).opens != 0 {
+        if fs.node(fs.lookup(name.root)?).opens != 0 {
             return Err(Errno::EBUSY);
         }
         return volume::remove(&name);
@@ -237,7 +240,7 @@ pub fn remove(path: &str) -> SyscallResult {
 }
 
 struct Handle {
-    sd_path: Option<String>,
+    volume_path: Option<volume::Path>,
     index: usize,
     offset: usize,
     flags: OpenOptions,
@@ -269,12 +272,12 @@ impl Files {
         let fd = self.0.iter().position(Option::is_none).ok_or(Errno::ENOHANDLES)?;
         let mut fs = tree();
         if let Some(name) = volume::path(path)? {
-            let index = fs.lookup("/sd")?;
+            let index = fs.lookup(name.root)?;
             volume::open(&name, flags)?;
             fs.node_mut(index).opens += 1;
             self.0[fd] = Some(Handle {
                 index,
-                sd_path: Some(name),
+                volume_path: Some(name),
                 offset: 0,
                 flags,
             });
@@ -300,7 +303,7 @@ impl Files {
         node.opens += 1;
         self.0[fd] = Some(Handle {
             index,
-            sd_path: None,
+            volume_path: None,
             offset: 0,
             flags,
         });
@@ -316,7 +319,7 @@ impl Files {
         if handle.flags.contains(OpenOptions::WRITEONLY) {
             return Err(Errno::EBADF);
         }
-        if let Some(path) = &handle.sd_path {
+        if let Some(path) = &handle.volume_path {
             if handle.flags.contains(OpenOptions::DIRECTORY) {
                 return Err(Errno::EISDIR);
             }
@@ -335,7 +338,7 @@ impl Files {
 
     pub fn write(&mut self, fd: usize, input: &[u8]) -> SyscallResult {
         let handle = self.handle(fd)?;
-        if let Some(path) = &handle.sd_path {
+        if let Some(path) = &handle.volume_path {
             if !handle.flags.intersects(OpenOptions::READWRITE | OpenOptions::WRITEONLY) {
                 return Err(Errno::EBADF);
             }
@@ -364,7 +367,7 @@ impl Files {
 
     pub fn seek(&mut self, fd: usize, offset: isize, origin: usize) -> SyscallResult {
         let handle = self.handle(fd)?;
-        let len = if let Some(path) = &handle.sd_path {
+        let len = if let Some(path) = &handle.volume_path {
             if handle.flags.contains(OpenOptions::DIRECTORY) {
                 return Err(Errno::EISDIR);
             }
@@ -384,7 +387,7 @@ impl Files {
 
     pub fn readdir(&mut self, fd: usize) -> Result<Option<RawDirent>, Errno> {
         let handle = self.handle(fd)?;
-        if let Some(path) = &handle.sd_path {
+        if let Some(path) = &handle.volume_path {
             if !handle.flags.contains(OpenOptions::DIRECTORY) {
                 return Err(Errno::ENOTDIR);
             }
