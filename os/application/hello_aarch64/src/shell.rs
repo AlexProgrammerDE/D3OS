@@ -212,6 +212,25 @@ fn execute(uart: &mut Console, command: &str) {
         }
         return;
     }
+    if verb == "remote" {
+        match args {
+            "on" | "off" => {
+                let enabled = args == "on";
+                let msg = if syscall(RemoteDiagnostics, &[enabled as usize]).is_err() {
+                    "Network unavailable"
+                } else if enabled {
+                    "Read-only diagnostics on TCP 8023 for 60 seconds"
+                } else {
+                    "Remote diagnostics off"
+                };
+                let _ = writeln!(uart, "{msg}");
+            }
+            _ => {
+                let _ = writeln!(uart, "Usage: remote on|off");
+            }
+        }
+        return;
+    }
     if verb == "dns" {
         if syscall(Resolve, &[args.as_ptr() as usize, args.len()]).is_ok() {
             let _ = writeln!(uart, "Use ip to read the DNS result");
@@ -252,7 +271,7 @@ fn execute(uart: &mut Console, command: &str) {
         "help" => {
             let _ = writeln!(
                 uart,
-                "help  nettest  dns NAME  ip  usb  board  gpio PIN [in|low|high]  ls [DIR]  cat FILE  ps  threads  echo TEXT  run NAME  exit"
+                "help  remote on|off  nettest  dns NAME  ip  usb  board  gpio PIN [in|low|high]  ls [DIR]  cat FILE  ps  threads  echo TEXT  run NAME  exit"
             );
             let _ = writeln!(uart, "mkdir DIR  touch FILE  write FILE TEXT  seek FILE OFFSET [TEXT]  rm PATH");
             let _ = writeln!(uart, "Use /tmp for temporary files and /sd for a mounted FAT32 volume.");

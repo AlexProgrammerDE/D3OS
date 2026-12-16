@@ -28,6 +28,7 @@ struct Network {
     dns: SocketHandle,
     query: Option<dns::QueryHandle>,
     result: String,
+    remote: Option<(SocketHandle, Instant)>,
     linked: bool,
     eth: Genet,
     mac: MacAddr,
@@ -63,6 +64,7 @@ pub fn init() {
         dns,
         query: None,
         result: String::new(),
+        remote: None,
         linked: false,
     });
 }
@@ -79,6 +81,9 @@ pub fn status() -> String {
     }
     for address in net.iface.ip_addrs() {
         let _ = writeln!(text, "Address: {address}");
+    }
+    if net.remote.is_some() {
+        text.push_str("Diagnostics on TCP 8023\n");
     }
     text.push_str(&net.result);
     text
@@ -139,6 +144,14 @@ pub fn poll() {
         net.result.clear();
         dns.update_servers(&servers);
     }
+    if let Some((handle, deadline)) = net.remote {
+        if now >= deadline || !linked || net.iface.ip_addrs().is_empty() {
+            net.sockets.remove(handle);
+            net.remote = None;
+        } else {
+            serve(net.sockets.get_mut::<tcp::Socket>(handle));
+        }
+    }
     if let Some(query) = net.query {
         match net.sockets.get_mut::<dns::Socket>(net.dns).get_query_result(query) {
             Err(dns::GetQueryResultError::Pending) => return,
@@ -157,6 +170,62 @@ pub fn poll() {
 fn socket() -> tcp::Socket<'static> {
     let buffer = || tcp::SocketBuffer::new(alloc::vec![0; 1024]);
     tcp::Socket::new(buffer(), buffer())
+}
+
+// Only expose read-only diagnostics. Network bytes never enter the local shell.
+pub fn remote(enable: usize) -> SyscallResult {
+    let mut lock = NET.lock();
+    let net = lock.as_mut().ok_or(Errno::ENOTSUP)?;
+    if let Some((handle, _)) = net.remote.take() {
+        net.sockets.remove(handle);
+    }
+    if enable == 0 {
+        return Ok(0);
+    }
+    if net.iface.ip_addrs().is_empty() {
+        return Err(Errno::EAGAIN);
+    }
+    let mut listener = socket();
+    listener.listen(8023).map_err(|_| Errno::EINVAL)?;
+    let deadline = Instant::from_millis((crate::timer::ticks() * 1000 / crate::timer::HZ) as i64 + 60000);
+    net.remote = Some((net.sockets.add(listener), deadline));
+    Ok(0)
+}
+
+fn serve(socket: &mut tcp::Socket<'_>) {
+    if !socket.is_open() {
+        let _ = socket.listen(8023);
+    }
+    if !socket.can_recv() || !socket.can_send() || socket.send_capacity() - socket.send_queue() < 128 {
+        return;
+    }
+    let mut line = [0; 65];
+    let Ok(n) = socket.peek_slice(&mut line) else { return };
+    let Some(end) = line[..n].iter().position(|&b| b == b'\n') else {
+        if n == line.len() {
+            socket.abort();
+        }
+        return;
+    };
+    if socket.recv_slice(&mut line[..=end]).is_err() {
+        return;
+    }
+    let command = line[..end].strip_suffix(b"\r").unwrap_or(&line[..end]);
+    let response: &[u8] = match command {
+        b"help" => b"help uptime version quit\r\n",
+        b"version" => b"D3OS aarch64\r\n",
+        b"uptime" => {
+            let time = alloc::format!("{} s\r\n", crate::timer::ticks() / crate::timer::HZ);
+            let _ = socket.send_slice(time.as_bytes());
+            return;
+        }
+        b"quit" => {
+            socket.close();
+            return;
+        }
+        _ => b"Unknown command\r\n",
+    };
+    let _ = socket.send_slice(response);
 }
 
 /// Exercise the complete TCP path without changing the physical interface.
@@ -180,11 +249,13 @@ pub fn loopback() -> SyscallResult {
         iface.poll(Instant::from_millis(step * 50), &mut device, &mut sockets);
         let tx = sockets.get_mut::<tcp::Socket>(client);
         if !sent && tx.can_send() {
-            sent = tx.send_slice(b"D3OS").ok() == Some(4);
+            sent = tx.send_slice(b"version\r\n").ok() == Some(9);
         }
         let rx = sockets.get_mut::<tcp::Socket>(listener);
-        let mut data = [0; 4];
-        if rx.can_recv() && rx.recv_slice(&mut data).ok() == Some(4) && &data == b"D3OS" {
+        serve(rx);
+        let mut data = [0; 32];
+        let client = sockets.get_mut::<tcp::Socket>(client);
+        if client.can_recv() && client.recv_slice(&mut data).ok() == Some(14) && &data[..14] == b"D3OS aarch64\r\n" {
             return Ok(0);
         }
     }

@@ -193,6 +193,7 @@ extern "C" fn handle_user_sync(frame: &mut ExceptionFrame, esr: u64) -> usize {
         n if n == SystemCall::GetIpAddresses as u64 => convert_syscall_result_to_ret_code(report(n, a, b)),
         n if n == SystemCall::Resolve as u64 => convert_syscall_result_to_ret_code(resolve(a, b)),
         n if n == SystemCall::NetworkTest as u64 => convert_syscall_result_to_ret_code(crate::network::loopback()),
+        n if n == SystemCall::RemoteDiagnostics as u64 => convert_syscall_result_to_ret_code(crate::network::remote(a)),
         n if n == SystemCall::Gpio as u64 => convert_syscall_result_to_ret_code(crate::bcm2711::header(a, b)),
         n if n == SystemCall::ProcessId as u64 => process_id(a),
         n if n == SystemCall::GetSystemTime as u64 => (timer::ticks() * 1000 / timer::HZ) as isize,
