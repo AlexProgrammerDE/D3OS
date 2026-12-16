@@ -142,11 +142,19 @@ To test the existing image, install QEMU and `fdtoverlay` from the device tree c
 cargo make --no-workspace test-rpi4-card
 ```
 
-The test extracts the kernel, initial RAM disk, device tree, and Bluetooth overlay from the boot partition. It applies the overlay and starts QEMU with a temporary snapshot of the card. It checks the serial shell and the `/sd` mount. QEMU loads the kernel directly. Booting through the Pi firmware still needs a hardware test.
+The test extracts the kernel, initial RAM disk, device tree, and Bluetooth overlay from the boot partition. It applies the overlay and starts QEMU with a temporary snapshot of the card. It runs the UART boot test through a virtual serial port. QEMU loads the kernel directly. Booting through the Pi firmware still needs a hardware test.
 
 To build only `loader/kernel8.img` and `loader/initrd-rpi4.tar`, run `cargo make --no-workspace image-rpi4`. For an existing test card with Pi firmware, copy both files to its boot partition. Use the settings in [config.txt](os/kernel_aarch64/config.txt). The [initramfs directive](https://www.raspberrypi.com/documentation/computers/config_txt.html#initramfs) loads the archive at 128 MiB.
 
 The shell uses UART0 (GPIO14 TXD on pin 8, GPIO15 RXD on pin 10) at 115200 baud.
+
+To test a physical Pi 4B on a POSIX host, connect its UART to a bidirectional serial adapter. Close any terminal that uses the adapter. Replace `/dev/ttyUSB0` with the device path for your adapter.
+
+```bash
+D3OS_UART=/dev/ttyUSB0 cargo make --no-workspace test-rpi4-uart
+```
+
+Wait for `Listening`, then start the Pi with the D3OS card. The test waits up to 60 seconds for the boot messages and the first shell prompt. It checks that the timer and both workers advance. It reads `/etc/motd`, lists `/sd`, and runs `uptime`. It sends no commands that change files. The test does not reset the Pi.
 
 ## Debugging 
 

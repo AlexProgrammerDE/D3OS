@@ -3,7 +3,6 @@
 import hashlib
 import os
 import re
-import select
 import struct
 import subprocess
 import sys
@@ -13,29 +12,17 @@ import time
 from pathlib import Path
 
 import emmc2
+import uart
 from emmc2 import sd_image
 
 hello = "Hello from Rust in D3OS EL0!"
-prompt = b"d3os> "
 
 
 def exchange(vm, data=b"", *, expect_fault=False):
     if data:
         vm.stdin.write(data)
         vm.stdin.flush()
-    deadline = time.monotonic() + 5
-    output = bytearray()
-    while not output.endswith(prompt):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0 or not select.select([vm.stdout], [], [], remaining)[0]:
-            raise TimeoutError(f"No prompt after {data!r}: {output!r}")
-        chunk = os.read(vm.stdout.fileno(), 4096)
-        if not chunk:
-            raise RuntimeError(f"QEMU stopped: {output!r}")
-        output.extend(chunk)
-    text = output[:-len(prompt)].decode().replace("\r\n", "\n")
-    print(text, end="", flush=True)
-    assert not re.search("Panic|Exception vector|d3os> ", text)
+    text = uart.read_prompt(vm.stdout.fileno(), 5, repr(data))
     assert ("EL0 fault" in text) == expect_fault
     return text
 
@@ -90,7 +77,7 @@ def check_boot(vm, source, heap):
     assert "D3OS shell (PID 3)" in boot
     assert exchange(vm, b"ps\r") == "ps\nPID  Process\n3    shell\n"
     previous = 0
-    previous_runs = 0
+    previous_runs = [0, 0]
     for _ in range(3):
         time.sleep(0.15)
         report = exchange(vm, b"threads\r")
@@ -100,11 +87,13 @@ def check_boot(vm, source, heap):
         previous = tick
         workers = re.findall(r"Thread (\d+): (\d+) runs, last tick (\d+)", report)
         assert len(workers) == 2
-        runs = int(workers[0][1])
-        assert runs > previous_runs
-        previous_runs = runs
-        for worker in (1, 2):
-            assert workers[worker - 1] == (str(worker), str(runs), str(tick - 3 + worker))
+        # A worker can lose its first slice before it updates its counter.
+        # Check each counter independently and keep the round-robin order check.
+        for index, (worker, runs, last_tick) in enumerate(workers):
+            assert int(worker) == index + 1
+            assert int(runs) > previous_runs[index]
+            previous_runs[index] = int(runs)
+            assert int(last_tick) == tick - 2 + index
 
     assert "run NAME" in exchange(vm, b"helx\x7fp\r\n")
     assert exchange(vm, b"ls\n") == "ls\nhello\nuptime\n"
@@ -135,10 +124,10 @@ def check_boot(vm, source, heap):
     assert "EL0 process 8 exited" in exchange(vm, b"hello\r")
 
 
-def test(check, *args):
+def test(check, *args, console=subprocess.PIPE):
     command = ["qemu-system-aarch64", "-machine", "raspi4b", "-kernel", image,
                "-display", "none", "-serial", "stdio", *args]
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm:
+    with subprocess.Popen(command, stdin=console, stdout=console) as vm:
         try:
             check(vm)
         finally:
@@ -303,14 +292,16 @@ def check_card(card, directory):
     subprocess.run(["fdtoverlay", "-i", directory / "bcm2711-rpi-4-b.dtb", "-o", dtb,
                     directory / "overlays/disable-bt.dtbo"], check=True)
 
-    def verify(vm):
-        boot = exchange(vm)
-        assert "SD host: Emmc2" in boot and hello in boot
-        assert f"FAT32 mounted at /sd (LBA {sd_image.DATA_START})" in boot
-        assert "Welcome to D3OS" in exchange(vm, b"cat /etc/motd\r")
-        assert "sd/" in exchange(vm, b"ls /\r")
-
-    test(verify, "-snapshot", "-initrd", directory / "initrd-rpi4.tar", *emmc2.arguments(card, dtb))
+    # Connect QEMU to the master and use the hardware test on the slave.
+    master, slave = os.openpty()
+    try:
+        with uart.serial_port(os.ttyname(slave)) as port:
+            test(lambda _: uart.check_boot(port, timeout=5, expected_lba=sd_image.DATA_START), "-snapshot",
+                 "-initrd", directory / "initrd-rpi4.tar",
+                 *emmc2.arguments(card, dtb), console=master)
+    finally:
+        os.close(slave)
+        os.close(master)
 
 
 with tempfile.TemporaryDirectory(dir="target") as directory:

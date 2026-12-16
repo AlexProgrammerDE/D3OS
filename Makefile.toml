@@ -224,7 +224,16 @@ dependencies = [ "image-rpi4" ]
 command = "python3"
 args = [ "os/kernel_aarch64/sd_image.py", "${AARCH64_KERNEL_IMAGE}", "${AARCH64_INITRD}", "target/d3os-rpi4.img" ]
 
+[tasks.test-rpi4-uart]
+command = "python3"
+args = [ "os/kernel_aarch64/tests/uart.py" ]
+
+[tasks.test-rpi4-uart-errors]
+command = "python3"
+args = [ "-B", "os/kernel_aarch64/tests/test_uart.py" ]
+
 [tasks.test-rpi4-card]
+dependencies = [ "test-rpi4-uart-errors" ]
 command = "python3"
 args = [ "-B", "os/kernel_aarch64/tests/boot.py", "--card", "target/d3os-rpi4.img" ]
 
