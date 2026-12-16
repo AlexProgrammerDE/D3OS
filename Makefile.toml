@@ -224,6 +224,25 @@ dependencies = [ "image-rpi4" ]
 command = "python3"
 args = [ "os/kernel_aarch64/sd_image.py", "${AARCH64_KERNEL_IMAGE}", "${AARCH64_INITRD}", "target/d3os-rpi4.img" ]
 
+[tasks.release-rpi4]
+dependencies = [ "image-rpi4", "test-rpi4-hid", "test-rpi4-uart-errors" ]
+script = '''
+set -eu
+if [ "${AARCH64_CARGO_PROFILE}" != release ]; then
+    echo "Use cargo make --no-workspace --profile production release-rpi4" >&2
+    exit 1
+fi
+python3 -B os/kernel_aarch64/release.py "${AARCH64_KERNEL_IMAGE}" "${AARCH64_INITRD}"
+'''
+
+[tasks.test-rpi4-hid]
+script = '''
+set -eu
+mkdir -p target
+rustc --edition 2024 --test os/kernel_aarch64/src/hid.rs -o target/rpi4-hid-tests
+target/rpi4-hid-tests
+'''
+
 [tasks.test-rpi4-uart]
 command = "python3"
 args = [ "os/kernel_aarch64/tests/uart.py" ]
@@ -238,7 +257,7 @@ command = "python3"
 args = [ "-B", "os/kernel_aarch64/tests/boot.py", "--card", "target/d3os-rpi4.img" ]
 
 [tasks.test-rpi4]
-dependencies = [ "image-rpi4" ]
+dependencies = [ "image-rpi4", "test-rpi4-hid" ]
 command = "python3"
 args = [ "-B", "os/kernel_aarch64/tests/boot.py", "${AARCH64_KERNEL_IMAGE}", "${AARCH64_INITRD}" ]
 

@@ -58,7 +58,7 @@ To only build the bootable image _d3os.img_, run:
 cargo make --no-workspace image
 ```
 
-## Raspberry Pi 4 (aarch64, early work)
+## Raspberry Pi 4B (AArch64 preview)
 
 The port to the Raspberry Pi 4 lives in `os/kernel_aarch64`. The kernel starts on core 0 and runs at exception level 1 (EL1). The timer interrupts the CPU 30 times per second. Each interrupt switches to the next runnable thread in round-robin order. Two workers each have a 64 KiB stack and keep their own counters. The boot thread starts the serial shell as a separate user process at exception level 0 (EL0).
 
@@ -68,6 +68,18 @@ cargo make --no-workspace qemu-rpi4
 ```
 
 Wait for the `d3os> ` prompt before you type. Use `help` to list commands and `threads` to check the timer and both worker counters. Type `hello` or `run uptime` to start a program. The prompt returns when the program exits or faults. Use `ps` to see the active user processes. Use `exit` to close the shell. The kernel starts a new shell with a new process ID.
+
+Use `board` to read the board revision and firmware details. Use `cores` to run a prime count across the available CPUs. The secondary cores run kernel jobs. User processes stay on CPU 0.
+
+The HDMI console mirrors the serial output. Type `desktop`, `desktop tasks`, or `desktop network` to see the system, process, or network view. Select a tab with the mouse or use the serial shell. Type `desktop off` to return to the console.
+
+The following features still need tests on a physical Pi 4B. QEMU disables the Pi PCIe and GENET devices.
+
+- Use `gpio 5` to read BCM GPIO5. Only change pin modes on pins that are safe to drive. The shell limits output to BCM 5, 6, 12, 13, 16, and 26.
+- Connect USB devices before startup. Use `usb` to check detection. The driver supports boot protocol keyboards (US layout), mice, and bulk-only storage with 512-byte sectors. The first compatible disk can supply a writable `/usb` volume with the same FAT32 requirements as `/sd`.
+- Use `ip` to check the Ethernet link and DHCP lease. Enter `dns NAME`, then use `ip` to see the result. The shell polls the network while it waits for input. Use `nettest` for a local TCP loopback test.
+
+**Use remote diagnostics only on an isolated test network.** Anyone who can reach the port can read the replies. The service has no authentication or encryption. It starts disabled. Type `remote on` to open TCP port 8023 for up to 60 seconds or `remote off` to close it. The service accepts only `help`, `version`, `uptime`, and `quit`.
 
 The kernel mounts the initial RAM disk as a read-only file system. Use `ls` to list programs in `/bin`, `ls /` to list the root directory, and `cat /etc/motd` to read the welcome message. Relative paths start at the root. The file system rejects `..` components.
 
@@ -113,13 +125,13 @@ Use ASCII paths with up to four components below `/sd`. A write must start at or
 
 Each process can open up to eight files or directories. Each handle has its own position. The shell uses `Open`, `Read`, `Write`, `Seek`, `Readdir`, `Close`, `MkDir`, `Touch`, and `Unlink`. A read returns zero bytes at the end of a file.
 
-The shell reads UART0 through `TerminalReadInput` in raw mode. If no byte is ready, the shell yields its time slice. It accepts up to 128 printable ASCII characters per line. Use Backspace to correct a typo. Programs run one at a time without arguments.
+The shell reads UART0 and USB keyboard input through `TerminalReadInput` in raw mode. If no byte is ready, the shell yields its time slice. It accepts up to 128 printable ASCII characters per line. Use Backspace to correct a typo. The shell runs one foreground program at a time. Try `run hello test message` to send text to a child process and read its reply.
 
 The kernel enables the memory management unit (MMU) and both instruction and data caches. It maps kernel memory and device registers at their physical addresses. Code and constants are read-only. A guard page below the stack blocks access.
 
 The kernel reads the RAM layout from the firmware device tree or from QEMU boot tags (ATAGs). It uses only complete, unreserved 2 MiB blocks in the first GiB of RAM. The page allocator supplies 4 KiB pages and reserves 1 MiB for the kernel heap.
 
-The build compiles three Rust programs in `os/application/hello_aarch64`. The `compile-rpi4` task sets `D3OS_SHELL` to the path of the stripped shell ELF file. The kernel embeds this file in `kernel8.img`. The build packs `bin/hello`, `bin/uptime`, and `etc/motd` in an uncompressed TAR archive. QEMU passes the archive to the kernel with `-initrd`. The loader accepts static, little-endian AArch64 ELF executables with separate pages for code, constants, and writable data.
+The build compiles the shell and seven Rust programs in `os/application/hello_aarch64`. The `compile-rpi4` task sets `D3OS_SHELL` to the path of the stripped shell ELF file. The kernel embeds this file in `kernel8.img`. The build packs the programs (`hello`, `uptime`, `about`, `ps`, `ip`, `ls`, and `cat`) under `bin/` and the welcome message under `etc/motd` in an uncompressed TAR archive. QEMU passes the archive to the kernel with `-initrd`. The loader accepts static, little-endian AArch64 ELF executables with separate pages for code, constants, and writable data.
 
 At startup, the kernel runs two copies of `bin/hello` at EL0. Each process has private page tables, data, and a 64 KiB stack. After both processes exit, the shell uses `ProcessExecuteBinary` to start a child and `ThreadJoin` to wait for it. Each process has one thread. If the archive is missing, the shell still accepts built-in commands. If one executable is invalid, you can still run the other.
 
@@ -143,6 +155,13 @@ cargo make --no-workspace test-rpi4-card
 ```
 
 The test extracts the kernel, initial RAM disk, device tree, and Bluetooth overlay from the boot partition. It applies the overlay and starts QEMU with a temporary snapshot of the card. It runs the UART boot test through a virtual serial port. QEMU loads the kernel directly. Booting through the Pi firmware still needs a hardware test.
+
+To build a local preview, run the following commands. The task checks both FAT partitions and boots the image in QEMU before it saves the image and checksum. Move both files before you repeat the build. The task leaves `target/d3os-rpi4.img` unchanged.
+
+```bash
+cargo make --no-workspace --profile production release-rpi4
+(cd target && sha256sum -c d3os-rpi4-preview.img.sha256)
+```
 
 To build only `loader/kernel8.img` and `loader/initrd-rpi4.tar`, run `cargo make --no-workspace image-rpi4`. For an existing test card with Pi firmware, copy both files to its boot partition. Use the settings in [config.txt](os/kernel_aarch64/config.txt). The [initramfs directive](https://www.raspberrypi.com/documentation/computers/config_txt.html#initramfs) loads the archive at 128 MiB.
 

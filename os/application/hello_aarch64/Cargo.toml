@@ -26,6 +26,7 @@ test = false
 bench = false
 
 [lib]
+doctest = false
 test = false
 bench = false
 

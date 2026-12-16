@@ -43,6 +43,8 @@ def create_image(path, boot=None):
                                 "-n", label, volume, str(count // 2)], check=True)
                 if start == BOOT_START and boot is not None:
                     subprocess.run(["mcopy", "-s", "-i", volume, *sorted(boot.iterdir()), "::/"], check=True)
+                if boot is not None:
+                    subprocess.run(["fsck.fat", "-n", volume], check=True)
                 out.seek(start * SECTOR)
                 with volume.open("rb") as source:
                     shutil.copyfileobj(source, out)
@@ -71,12 +73,12 @@ def stage_firmware(boot, cache):
         dest.write_bytes(data)
 
 
-def build(kernel, initrd, output):
+def build(kernel, initrd, output, cache=None):
     if output.exists():
         sys.exit(f"Move {output} before building another SD image.")
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         boot = Path(temp)
-        stage_firmware(boot, output.parent / "rpi4-firmware" / REVISION)
+        stage_firmware(boot, (cache or output.parent / "rpi4-firmware") / REVISION)
         shutil.copyfile(kernel, boot / "kernel8.img")
         shutil.copyfile(initrd, boot / "initrd-rpi4.tar")
         shutil.copyfile(Path(__file__).with_name("config.txt"), boot / "config.txt")
