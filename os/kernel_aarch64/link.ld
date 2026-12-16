@@ -15,6 +15,13 @@ SECTIONS {
         *(.rodata .rodata.*)
     }
 
+    .user : ALIGN(4096) {
+        __user_start = .;
+        KEEP(*(.user))
+        . = ALIGN(4096);
+    }
+    ASSERT(SIZEOF(.user) == 4096, "EL0 program must fit in one page")
+
     .data : ALIGN(4096) {
         __data_start = .;
         *(.data .data.*)

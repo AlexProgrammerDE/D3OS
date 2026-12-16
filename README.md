@@ -71,7 +71,9 @@ The kernel enables the memory management unit (MMU) and both instruction and dat
 
 The kernel reads the RAM layout from the firmware device tree or from QEMU boot tags (ATAGs). It uses only complete, unreserved 2 MiB blocks in the first GiB of RAM. The page allocator supplies 4 KiB pages and reserves 1 MiB for the kernel heap.
 
-Install GNU `timeout` and the device tree compiler (`dtc`) to run the QEMU test. It boots both ways and checks EL1, the MMU, cache settings, page permissions, memory reservations, allocation, and the order and progress of both workers.
+At startup, two processes run the embedded `hello.S` program at EL0. They share a read-only code page. Each process has its own page tables and a private 4 KiB stack. The program uses `svc #0` with the D3OS system call number in `x8`. The kernel supports `ProcessId`, `GetSystemTime`, `TerminalWriteOutput`, and `ProcessExit`.
+
+Install GNU `timeout` and the device tree compiler (`dtc`) to run the QEMU test. It boots both ways and checks EL1, the MMU, cache settings, page permissions, memory reservations, and allocation. It also checks that both user processes finish and both kernel workers continue in order.
 ```bash
 cargo make --no-workspace test-rpi4
 ```

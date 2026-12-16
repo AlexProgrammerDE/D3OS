@@ -1,4 +1,4 @@
-//! EL1 exception vectors. Only IRQs from the kernel stack can resume.
+//! EL1 exception vectors. Kernel and user contexts share the same exception return path.
 
 use crate::bcm2711::Uart;
 use core::fmt::Write;
@@ -6,21 +6,30 @@ use core::fmt::Write;
 /// Layout shared with the IRQ entry and return code below. SP points to
 /// the frame itself. The soft-float kernel does not use SIMD registers.
 #[repr(C, align(16))]
-pub struct IrqFrame {
-    x: [u64; 31],
+pub struct ExceptionFrame {
+    pub x: [u64; 31],
     elr: u64,
     spsr: u64,
-    padding: u64,
+    user_sp: u64,
 }
 
-impl IrqFrame {
+impl ExceptionFrame {
+    pub fn user() -> Self {
+        Self {
+            x: [0; 31],
+            elr: crate::mmu::USER_CODE as u64,
+            spsr: 0x340, // EL0t, IRQs enabled
+            user_sp: crate::mmu::USER_TOP as u64,
+        }
+    }
+
     pub fn new(entry: extern "C" fn(usize) -> !, id: usize) -> Self {
         // EL1h with IRQs enabled, and debug, SError and FIQ masked.
         let mut frame = Self {
             x: [0; 31],
             elr: entry as usize as u64,
             spsr: 0x345,
-            padding: 0,
+            user_sp: 0,
         };
         frame.x[0] = id as u64;
         frame
@@ -33,9 +42,11 @@ core::arch::global_asm!(
 .balign 2048
 .global vectors
 vectors:
-    // Four groups of four 128-byte slots. Slot 5 is the IRQ from EL1h.
+    // Four groups of four 128-byte slots. Handle AArch64 EL0 traps and IRQs from EL0 or EL1h.
     .macro vector number
-    .if \number == 5
+    .if \number == 8
+        b       user_sync
+    .elseif (\number == 5) || (\number == 9)
         b       irq
     .else
         mov     x0, #\number
@@ -53,7 +64,7 @@ fatal:
     mrs     x3, far_el1
     b       fatal_exception
 
-irq:
+    .macro save_frame
     stp     x0, x1, [sp, #-{frame_size}]!
     stp     x2, x3, [sp, #16]
     stp     x4, x5, [sp, #32]
@@ -72,14 +83,26 @@ irq:
     mrs     x1, elr_el1
     mrs     x2, spsr_el1
     stp     x30, x1, [sp, #240]
-    str     x2, [sp, #256]
-
+    mrs     x3, sp_el0
+    stp     x2, x3, [sp, #256]
     mov     x0, sp
+    .endm
+
+user_sync:
+    save_frame
+    mrs     x1, esr_el1
+    bl      handle_user_sync
+    b       restore
+
+irq:
+    save_frame
     bl      handle_irq
+restore:
     mov     sp, x0
     clrex
 
-    ldr     x2, [sp, #256]
+    ldp     x2, x3, [sp, #256]
+    msr     sp_el0, x3
     ldp     x30, x1, [sp, #240]
     msr     spsr_el1, x2
     msr     elr_el1, x1
@@ -100,7 +123,7 @@ irq:
     ldp     x0, x1, [sp], #{frame_size}
     eret
 "#,
-    frame_size = const size_of::<IrqFrame>(),
+    frame_size = const size_of::<ExceptionFrame>(),
 );
 
 #[unsafe(no_mangle)]

@@ -118,3 +118,61 @@ fn accessible(addr: usize, write: bool) -> bool {
     }
     result & 1 == 0
 }
+
+// Root slot 1 is private to each process. Keep a guard page between the
+// shared read-only program and the private, non-executable stack.
+pub const USER_CODE: usize = 1 << 30;
+pub const USER_TOP: usize = USER_CODE + 3 * PAGE;
+const EL0: u64 = 1 << 6;
+
+unsafe extern "C" {
+    static __user_start: u8;
+}
+
+pub struct AddressSpace {
+    pages: crate::frames::Frames,
+}
+
+impl AddressSpace {
+    pub fn new() -> Self {
+        // Three translation tables and a stack. Clear all four pages before
+        // making them visible to the hardware or to a user process.
+        let pages = crate::frames::allocate(4).expect("Cannot allocate EL0 address space");
+        let root = pages.address();
+        let middle = root + PAGE;
+        let leaf = middle + PAGE;
+        let stack = leaf + PAGE;
+        let flags = TABLE_OR_PAGE | ACCESSED | INNER_SHAREABLE | EL0 | PXN;
+        unsafe {
+            core::ptr::write_bytes(root as *mut u8, 0, 4 * PAGE);
+            let table = &mut *(root as *mut Table);
+            table.0[0] = ROOT.0[0];
+            table.0[3] = ROOT.0[3];
+            table.0[1] = middle as u64 | TABLE_OR_PAGE;
+            (*(middle as *mut Table)).0[0] = leaf as u64 | TABLE_OR_PAGE;
+            let entries = &mut *(leaf as *mut Table);
+            entries.0[0] = &raw const __user_start as u64 | flags | READ_ONLY;
+            entries.0[2] = stack as u64 | flags | UXN;
+        }
+        Self { pages }
+    }
+}
+
+/// # Safety
+/// Switch only on core 0 with IRQs masked. The new tables must stay alive
+/// until the next switch. All contexts share the privileged kernel mappings.
+pub unsafe fn activate(space: Option<&AddressSpace>) {
+    let root = space.map_or(&raw const ROOT as usize, |space| space.pages.address());
+    // All contexts use ASID zero. Discard old translations before returning.
+    unsafe {
+        asm!(
+            "dsb ishst",
+            "msr ttbr0_el1, {}",
+            "isb",
+            "tlbi vmalle1",
+            "dsb ish",
+            "isb",
+            in(reg) root, options(nostack)
+        );
+    }
+}

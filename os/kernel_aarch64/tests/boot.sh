@@ -20,15 +20,21 @@ test_boot() {
         $0 == "RAM (" source_name "): 960 MiB" { ram = 1 }
         /^MMU and caches enabled, page permissions verified$/ { mmu = 1 }
         $0 == "Kernel heap at " heap { ready = 1 }
+        /^Hello from D3OS EL0!$/ { greetings++ }
+        /^EL0 process / {
+            exits++
+            if (greetings != exits || $0 != "EL0 process " exits " exited") failed = 1
+        }
         /^Timer tick:/ {
-            if (!el1 || !ram || !mmu || !ready || pending) failed = 1
-            tick += 30
+            if (!el1 || !ram || !mmu || !ready || exits != 2 || pending) failed = 1
+            # Each EL0 process consumes one timer slice before it exits.
+            tick = (reports + 1) * 30 + exits
             if ($0 != "Timer tick: " tick) failed = 1
             pending = 1
         }
         /^Thread / {
             # Each round runs both workers, then the reporting boot thread.
-            expected = "Thread " pending ": " (tick / 3) " runs, last tick " (tick - 3 + pending)
+            expected = "Thread " pending ": " ((tick - exits) / 3) " runs, last tick " (tick - 3 + pending)
             if (!pending || $0 != expected) failed = 1
             if (pending == 2) {
                 reports++
@@ -37,8 +43,8 @@ test_boot() {
                 pending++
             }
         }
-        /Panic|Exception vector/ { failed = 1 }
-        END { exit (failed || reports < 3) }
+        /Panic|Exception vector|EL0 fault/ { failed = 1 }
+        END { exit (failed || reports < 3 || greetings != 2 || exits != 2) }
     '
 }
 

@@ -13,6 +13,7 @@ mod memory;
 mod mmu;
 mod scheduler;
 mod timer;
+mod user;
 
 use bcm2711::Uart;
 use core::fmt::Write;
@@ -36,7 +37,7 @@ extern "C" fn kernel_main(boot_data: usize) -> ! {
     frames::verify();
     let _ = writeln!(uart, "Kernel heap at {heap:#x}");
 
-    // The boot thread reports progress. Only this thread writes to UART.
+    // The boot thread reports progress after the user programs run.
     unsafe { scheduler::init(&[worker as extern "C" fn(usize) -> !; WORKERS.len()]) };
     timer::start();
     let mut last_report = 0;
