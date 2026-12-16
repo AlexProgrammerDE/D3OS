@@ -16,6 +16,10 @@ _start:
 1:  wfe
     b       1b
 
+.global secondary_entry
+secondary_entry:
+    // Only the firmware spin table uses this entry point.
+    mov     x0, #0
     // The firmware can enter at EL2 or directly at EL1.
 2:  msr     daifset, #0xf
     mrs     x1, CurrentEL
@@ -28,6 +32,8 @@ _start:
     // counter as the time base for the EL1 virtual timer.
     mov     x1, #(1 << 31)
     msr     hcr_el2, x1
+    mov     x1, #3
+    msr     cnthctl_el2, x1
     msr     cntvoff_el2, xzr
     mov     x1, #0x3c5          // EL1h with D, A, I and F masked
     msr     spsr_el2, x1
@@ -44,6 +50,15 @@ enter_el1:
     adr     x1, vectors
     msr     vbar_el1, x1
     isb
+    cbnz    x0, primary_stack
+    mrs     x0, mpidr_el1
+    and     x0, x0, #3
+    adrp    x1, secondary_stacks
+    add     x1, x1, :lo12:secondary_stacks
+    ldr     x1, [x1, x0, lsl #3]
+    mov     sp, x1
+    bl      secondary_main
+primary_stack:
     adrp    x1, __boot_stack_top
     add     x1, x1, :lo12:__boot_stack_top
     mov     sp, x1

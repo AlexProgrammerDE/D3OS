@@ -87,6 +87,8 @@ def check_boot(vm, source, heap):
     assert "GENET unavailable" in exchange(vm, b"ip\r")
     assert "TCP loopback passed" in exchange(vm,b"nettest\r")
     assert "Network unavailable" in exchange(vm,b"remote on\r")
+    if source == "ATAG":
+        assert "4 CPUs, 1229 primes" in exchange(vm,b"cores\r")
     previous = 0
     previous_runs = [0, 0]
     for _ in range(3):

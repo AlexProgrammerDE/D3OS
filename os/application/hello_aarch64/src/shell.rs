@@ -271,7 +271,7 @@ fn execute(uart: &mut Console, command: &str) {
         "help" => {
             let _ = writeln!(
                 uart,
-                "help  remote on|off  nettest  dns NAME  ip  usb  board  gpio PIN [in|low|high]  ls [DIR]  cat FILE  ps  threads  echo TEXT  run NAME  exit"
+                "help  cores  remote on|off  nettest  dns NAME  ip  usb  board  gpio PIN [in|low|high]  ls [DIR]  cat FILE  ps  threads  echo TEXT  run NAME  exit"
             );
             let _ = writeln!(uart, "mkdir DIR  touch FILE  write FILE TEXT  seek FILE OFFSET [TEXT]  rm PATH");
             let _ = writeln!(uart, "Use /tmp for temporary files and /sd for a mounted FAT32 volume.");
@@ -284,6 +284,7 @@ fn execute(uart: &mut Console, command: &str) {
             let result = if syscall(NetworkTest, &[]).is_ok() { "passed" } else { "failed" };
             let _ = writeln!(uart, "TCP loopback {result}");
         }
+        "cores" => report(uart, CoreStatus),
         "threads" => report(uart, WorkerStatus),
         "ps" => report(uart, ProcessStatus),
         "exit" => {

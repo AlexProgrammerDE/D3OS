@@ -9,6 +9,7 @@ pub const BLOCKS: usize = 512;
 
 pub struct MemoryMap {
     pub pi4b: bool,
+    pub spin_table: bool,
     pub pcie: bool,
     pub genet: bool,
     pub sd_host: Option<crate::sd::Host>,
@@ -69,6 +70,7 @@ impl MemoryMap {
         assert!(addr != 0 && addr.is_multiple_of(4), "Missing or misaligned boot data");
         let mut map = Self {
             pi4b: false,
+            spin_table: true, // QEMU ATAG boot uses the Pi spin table.
             pcie: false,
             genet: false,
             sd_host: Some(crate::sd::Host::Legacy),
@@ -132,6 +134,13 @@ impl MemoryMap {
         self.sd_host = crate::sd::Host::from_tree(&tree);
         let root = tree.find_node("/").expect("Missing root");
         self.pi4b = root.compatible().is_some_and(|ids| ids.all().any(|id| id == "raspberrypi,4-model-b"));
+        self.spin_table = self.pi4b
+            && [0xe0, 0xe8, 0xf0].iter().all(|addr| {
+                tree.all_nodes().any(|node| {
+                    node.property("enable-method").and_then(|p| p.as_str()) == Some("spin-table")
+                        && node.property("cpu-release-addr").and_then(|p| p.as_usize()) == Some(*addr)
+                })
+            });
         self.genet = self.pi4b && enabled(&tree, "brcm,bcm2711-genet-v5");
         self.pcie = self.pi4b && enabled(&tree, "brcm,bcm2711-pcie");
         for node in root.children() {

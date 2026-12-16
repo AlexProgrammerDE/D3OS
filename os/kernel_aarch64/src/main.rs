@@ -17,6 +17,7 @@ mod mmu;
 mod network;
 mod scheduler;
 mod sd;
+mod smp;
 mod timer;
 mod usb;
 mod user;
@@ -70,6 +71,10 @@ extern "C" fn kernel_main(boot_data: usize) -> ! {
                 let _ = writeln!(uart, "USB: {reason}");
             }
         }
+    }
+    if map.spin_table {
+        smp::start();
+        let _ = writeln!(uart, "CPUs online: {}", smp::online());
     }
     let archive = map.initrd.as_ref().and_then(|range| {
         // The boot mapping keeps the reserved archive read-only.

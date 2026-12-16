@@ -39,7 +39,6 @@ pub unsafe fn enable(map: &MemoryMap) {
     let data = &raw const __data_start as usize;
     let stack = &raw const __boot_stack_bottom as usize;
     let top = &raw const __boot_stack_top as usize;
-    let root = &raw const ROOT as u64;
 
     unsafe {
         ROOT.0[0] = &raw const LOW as u64 | TABLE_OR_PAGE;
@@ -93,6 +92,17 @@ pub unsafe fn enable(map: &MemoryMap) {
         }
     }
 
+    unsafe { activate_kernel() };
+    assert!(accessible(text, false) && !accessible(text, true));
+    assert!(accessible(rodata, false) && !accessible(rodata, true));
+    assert!(accessible(stack, true) && !accessible(stack - PAGE, false));
+    assert!(!accessible(0, false));
+}
+
+/// # Safety
+/// The boot CPU must have initialized the shared translation tables.
+pub unsafe fn activate_kernel() {
+    let root = &raw const ROOT as u64;
     // MAIR index 0 is normal write-back memory, index 1 is Device-nGnRnE.
     // Use 4 KiB pages, inner-shareable write-back walks and disable TTBR1.
     const MAIR: u64 = 0x44_00_ff; // Index 2 is normal non-cacheable DMA memory.
@@ -122,10 +132,6 @@ pub unsafe fn enable(map: &MemoryMap) {
     }
 
     assert_eq!(control & MMU_AND_CACHES, MMU_AND_CACHES);
-    assert!(accessible(text, false) && !accessible(text, true));
-    assert!(accessible(rodata, false) && !accessible(rodata, true));
-    assert!(accessible(stack, true) && !accessible(stack - PAGE, false));
-    assert!(!accessible(0, false));
 }
 
 // Ask the CPU to check the live translation without taking a data abort.
@@ -261,4 +267,20 @@ pub unsafe fn map_display(base: usize, len: usize) -> Option<()> {
         asm!("dsb ishst", "tlbi vmalle1", "dsb ish", "isb", options(nostack));
     }
     Some(())
+}
+
+/// # Safety
+/// Boot CPU only. Publish the BCM2711 spin-table entry before scheduling.
+/// Keep page zero inaccessible after the three firmware stores.
+pub unsafe fn release_cpus(entry: usize) {
+    unsafe {
+        KERNEL.0[0] = TABLE_OR_PAGE | ACCESSED | INNER_SHAREABLE | UXN | PXN;
+        asm!("dsb sy", "isb", options(nostack));
+        for address in [0xe0usize, 0xe8, 0xf0] {
+            asm!("str {entry}, [{addr}]", "dc cvac, {addr}", entry = in(reg) entry, addr = in(reg) address, options(nostack));
+        }
+        asm!("dsb sy", options(nostack));
+        KERNEL.0[0] = 0;
+        asm!("dsb ishst", "tlbi vmalle1is", "dsb ish", "isb", "sev", options(nostack));
+    }
 }
