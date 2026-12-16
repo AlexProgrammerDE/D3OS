@@ -71,7 +71,24 @@ fn resolve(address: usize, length: usize) -> SyscallResult {
     crate::network::resolve(core::str::from_utf8(bytes).map_err(|_| Errno::EBADSTR)?)
 }
 
-fn execute(address: usize, length: usize) -> SyscallResult {
+fn message(address: usize, len: usize) -> Result<alloc::vec::Vec<u8>, Errno> {
+    if len == 0 {
+        return Ok(alloc::vec::Vec::new());
+    }
+    if len > 128 || !user_access(address, len, false) {
+        return Err(Errno::EINVAL);
+    }
+    Ok(unsafe { core::slice::from_raw_parts(address as *const u8, len) }.to_vec())
+}
+
+fn receive(address: usize, len: usize) -> SyscallResult {
+    if len == 0 || len > 128 || !user_access(address, len, true) {
+        return Err(Errno::EINVAL);
+    }
+    scheduler::receive(unsafe { core::slice::from_raw_parts_mut(address as *mut u8, len) })
+}
+
+fn execute(address: usize, length: usize, argument: usize, len: usize) -> SyscallResult {
     if !(1..=128).contains(&length) || !user_access(address, length, false) {
         return Err(Errno::EINVAL);
     }
@@ -82,7 +99,7 @@ fn execute(address: usize, length: usize) -> SyscallResult {
     }
     let bytes = vfs::binary(name)?;
     let program = loader::Program::parse(bytes).map_err(|_| Errno::EINVAL)?;
-    scheduler::spawn(&program)
+    scheduler::spawn(&program, name, &message(argument, len)?)
 }
 
 fn report(call: u64, address: usize, capacity: usize) -> SyscallResult {
@@ -179,7 +196,7 @@ extern "C" fn handle_user_sync(frame: &mut ExceptionFrame, esr: u64) -> usize {
                 }
             }
         }
-        n if n == SystemCall::ProcessExecuteBinary as u64 => convert_syscall_result_to_ret_code(execute(a, b)),
+        n if n == SystemCall::ProcessExecuteBinary as u64 => convert_syscall_result_to_ret_code(execute(a, b, c, frame.x[3] as usize)),
         n if n == SystemCall::ThreadJoin as u64 => return scheduler::join(frame, a),
         n if n == SystemCall::Open as u64 || n == SystemCall::MkDir as u64 || n == SystemCall::Touch as u64 || n == SystemCall::Unlink as u64 => {
             convert_syscall_result_to_ret_code(path_call(n, a, b))
@@ -197,6 +214,9 @@ extern "C" fn handle_user_sync(frame: &mut ExceptionFrame, esr: u64) -> usize {
         n if n == SystemCall::NetworkTest as u64 => convert_syscall_result_to_ret_code(crate::network::loopback()),
         n if n == SystemCall::RemoteDiagnostics as u64 => convert_syscall_result_to_ret_code(crate::network::remote(a)),
         n if n == SystemCall::CoreStatus as u64 => convert_syscall_result_to_ret_code(report(n, a, b)),
+        n if n == SystemCall::ReceiveMessage as u64 => convert_syscall_result_to_ret_code(receive(a, b)),
+        n if n == SystemCall::Reply as u64 => convert_syscall_result_to_ret_code(message(a, b).and_then(|bytes| scheduler::reply(&bytes))),
+        n if n == SystemCall::ProcessCount as u64 => scheduler::count() as isize,
         n if n == SystemCall::Gpio as u64 => convert_syscall_result_to_ret_code(crate::bcm2711::header(a, b)),
         n if n == SystemCall::ProcessId as u64 => process_id(a),
         n if n == SystemCall::GetSystemTime as u64 => (timer::ticks() * 1000 / timer::HZ) as isize,

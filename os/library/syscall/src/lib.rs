@@ -82,6 +82,10 @@ pub enum SystemCall {
     #[cfg(all(target_arch = "aarch64", target_os = "none"))]
     Gpio,
     #[cfg(all(target_arch = "aarch64", target_os = "none"))]
+    Reply,
+    #[cfg(all(target_arch = "aarch64", target_os = "none"))]
+    ReceiveMessage,
+    #[cfg(all(target_arch = "aarch64", target_os = "none"))]
     CoreStatus,
     #[cfg(all(target_arch = "aarch64", target_os = "none"))]
     RemoteDiagnostics,

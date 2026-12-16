@@ -51,7 +51,14 @@ pub extern "C" fn _start() -> ! {
     assert_eq!(syscall(ProcessExecuteBinary, &[usize::MAX, 5]), Err(Errno::EINVAL));
     assert_eq!(syscall(ThreadJoin, &[id as usize]), Err(Errno::ESRCH));
     assert_eq!(syscall(ProcessStatus, &[0x80000, 64]), Err(Errno::EINVAL));
-    assert_eq!(syscall(ProcessCount, &[]), Err(Errno::ENOTSUP));
+    assert!(syscall(ProcessCount, &[]).unwrap() >= 1);
+    assert_eq!(syscall(ReceiveMessage, &[0x80000, 1]), Err(Errno::EINVAL));
+    let mut payload = [0u8; 128];
+    let len = syscall(ReceiveMessage, &[payload.as_mut_ptr() as usize, 128]).unwrap();
+    if len > 0 {
+        assert_eq!(syscall(Reply, &[payload.as_ptr() as usize, len]), Ok(len));
+        assert_eq!(syscall(Reply, &[payload.as_ptr() as usize, len]), Err(Errno::EBUSY));
+    }
 
     let message = b"Hello from Rust in D3OS EL0!\r\n";
     assert_eq!(syscall(ProcessId, &[message.as_ptr() as usize]), Err(Errno::EINVAL));

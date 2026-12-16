@@ -135,6 +135,8 @@ def check_boot(vm, source, heap):
     assert "EL0 process 3 exited\nRestarting shell\nD3OS shell (PID 7)" in restart
     assert exchange(vm, b"cat /tmp/session\r") == "cat /tmp/session\nkeep\n"
     assert "EL0 process 8 exited" in exchange(vm, b"hello\r")
+    assert exchange(vm,b"run hello private message\r").endswith("exited\nprivate message\n")
+    assert "private message" not in exchange(vm,b"hello\r")
 
 
 def test(check, *args, console=subprocess.PIPE):

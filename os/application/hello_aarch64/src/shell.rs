@@ -271,7 +271,7 @@ fn execute(uart: &mut Console, command: &str) {
         "help" => {
             let _ = writeln!(
                 uart,
-                "help  cores  remote on|off  nettest  dns NAME  ip  usb  board  gpio PIN [in|low|high]  ls [DIR]  cat FILE  ps  threads  echo TEXT  run NAME  exit"
+                "help  cores  remote on|off  nettest  dns NAME  ip  usb  board  gpio PIN [in|low|high]  ls [DIR]  cat FILE  ps  threads  echo TEXT  run NAME [TEXT]  exit"
             );
             let _ = writeln!(uart, "mkdir DIR  touch FILE  write FILE TEXT  seek FILE OFFSET [TEXT]  rm PATH");
             let _ = writeln!(uart, "Use /tmp for temporary files and /sd for a mounted FAT32 volume.");
@@ -297,14 +297,22 @@ fn execute(uart: &mut Console, command: &str) {
             let _ = writeln!(uart, "{}", &command[5..]);
         }
         _ => {
-            let name = command.strip_prefix("run ").unwrap_or(command).trim();
-            if name == "run" || name.contains([' ', '/']) {
+            let line = command.strip_prefix("run ").unwrap_or(command).trim();
+            let (name, args) = line.split_once(' ').unwrap_or((line, ""));
+            if name == "run" || name.contains('/') {
                 let _ = writeln!(uart, "Usage: run NAME");
                 return;
             }
-            match syscall(ProcessExecuteBinary, &[name.as_ptr() as usize, name.len()]) {
+            match syscall(ProcessExecuteBinary, &[name.as_ptr() as usize, name.len(), args.as_ptr() as usize, args.len()]) {
                 Ok(pid) => {
                     syscall(ThreadJoin, &[pid]).unwrap();
+                    let mut reply = [0; 128];
+                    if let Ok(n) = syscall(ReceiveMessage, &[reply.as_mut_ptr() as usize, reply.len()])
+                        && n > 0
+                    {
+                        let _ = uart.write_bytes(&reply[..n]);
+                        let _ = writeln!(uart);
+                    }
                 }
                 Err(error) => {
                     let reason = match error {

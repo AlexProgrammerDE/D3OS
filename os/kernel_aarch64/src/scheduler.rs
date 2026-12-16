@@ -27,6 +27,8 @@ struct Process {
     child: Option<usize>,
     waiting: bool,
     shell: bool,
+    name: alloc::string::String,
+    inbox: alloc::vec::Vec<u8>,
 }
 
 impl Thread {
@@ -50,6 +52,8 @@ impl Thread {
             child: None,
             waiting: false,
             shell: false,
+            name: "hello".into(),
+            inbox: alloc::vec::Vec::new(),
             id: NEXT_PID.fetch_add(1, Ordering::Relaxed),
         };
         Self::new(ExceptionFrame::user(program.entry), Some(process))
@@ -117,7 +121,7 @@ pub fn process_id() -> usize {
 }
 
 /// Each EL0 process has one thread. Only the shell can start a foreground child.
-pub fn spawn(program: &Program<'_>) -> SyscallResult {
+pub fn spawn(program: &Program<'_>, name: &str, message: &[u8]) -> SyscallResult {
     let mut queue = RUN_QUEUE.lock();
     let parent = queue[0].process.as_mut().unwrap();
     if !parent.shell {
@@ -128,8 +132,12 @@ pub fn spawn(program: &Program<'_>) -> SyscallResult {
     }
     // A previous child may have exited directly into the shell.
     RETIRED.lock().take();
-    let thread = Thread::user(program).ok_or(Errno::ENOMEM)?;
-    let id = thread.process.as_ref().unwrap().id;
+    let mut thread = Thread::user(program).ok_or(Errno::ENOMEM)?;
+    let child = thread.process.as_mut().unwrap();
+    child.name = name.into();
+    child.inbox.extend_from_slice(message);
+    parent.inbox.clear();
+    let id = child.id;
     parent.child = Some(id);
     queue.push_back(thread);
     Ok(id)
@@ -156,11 +164,42 @@ pub fn join(frame: &mut ExceptionFrame, id: usize) -> usize {
     resume(&queue[0], true)
 }
 
+pub fn count() -> usize {
+    RUN_QUEUE.lock().iter().filter(|t| t.process.is_some()).count()
+}
+
+pub fn receive(buffer: &mut [u8]) -> SyscallResult {
+    let mut queue = RUN_QUEUE.lock();
+    let inbox = &mut queue[0].process.as_mut().unwrap().inbox;
+    if inbox.len() > buffer.len() {
+        return Err(Errno::EINVAL);
+    }
+    let n = inbox.len();
+    buffer[..n].copy_from_slice(inbox);
+    inbox.clear();
+    Ok(n)
+}
+
+pub fn reply(message: &[u8]) -> SyscallResult {
+    let mut queue = RUN_QUEUE.lock();
+    let id = queue[0].process.as_ref().unwrap().id;
+    let parent = queue
+        .iter_mut()
+        .filter_map(|t| t.process.as_mut())
+        .find(|p| p.child == Some(id))
+        .ok_or(Errno::ESRCH)?;
+    if !parent.inbox.is_empty() {
+        return Err(Errno::EBUSY);
+    }
+    parent.inbox.extend_from_slice(message);
+    Ok(message.len())
+}
+
 pub fn status() -> alloc::string::String {
     use core::fmt::Write;
     let mut text = alloc::string::String::from("PID  Process\n");
     for process in RUN_QUEUE.lock().iter().filter_map(|t| t.process.as_ref()) {
-        let _ = writeln!(text, "{}    {}", process.id, if process.shell { "shell" } else { "program" });
+        let _ = writeln!(text, "{}    {}", process.id, if process.shell { "shell" } else { &process.name });
     }
     text
 }
