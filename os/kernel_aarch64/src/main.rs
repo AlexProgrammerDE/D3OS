@@ -10,6 +10,7 @@ mod boot;
 mod display;
 mod exceptions;
 mod frames;
+mod hid;
 mod loader;
 mod memory;
 mod mmu;

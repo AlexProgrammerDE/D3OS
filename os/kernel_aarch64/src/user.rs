@@ -153,7 +153,7 @@ extern "C" fn handle_user_sync(frame: &mut ExceptionFrame, esr: u64) -> usize {
             if c != 2 || b == 0 || !user_access(a, 1, true) {
                 Errno::EINVAL as isize
             } else {
-                match Uart::get().read_byte() {
+                match Uart::get().read_byte().or_else(|| crate::usb::input().map(Ok)) {
                     Some(Ok(byte)) => {
                         unsafe { (a as *mut u8).write(byte) };
                         1
