@@ -267,12 +267,14 @@ HOST="$(rustc -vV | sed -n 's/^host: //p')"
 OBJCOPY="${SYSROOT}/lib/rustlib/${HOST}/bin/llvm-objcopy"
 STAGE="${AARCH64_BUILD_DIRECTORY}/initrd"
 mkdir -p "$STAGE/bin"
-for app in hello uptime; do
+set --
+for app in hello uptime ps ip about ls cat; do
+    set -- "$@" "bin/$app"
     "$OBJCOPY" --strip-all "${AARCH64_BUILD_DIRECTORY}/${app}_aarch64" "$STAGE/bin/$app"
 done
 mkdir -p "$STAGE/etc"
 cp os/kernel_aarch64/initrd/etc/motd "$STAGE/etc/motd"
-"${TAR}" -cf "${AARCH64_INITRD}" -C "$STAGE" bin/hello bin/uptime etc/motd
+"${TAR}" -cf "${AARCH64_INITRD}" -C "$STAGE" "$@" etc/motd
 "$OBJCOPY" -O binary "${AARCH64_BUILD_DIRECTORY}/kernel_aarch64" "${AARCH64_KERNEL_IMAGE}"
 '''
 dependencies = [ "compile-rpi4" ]

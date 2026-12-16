@@ -24,3 +24,37 @@ name = "shell_aarch64"
 path = "src/shell.rs"
 test = false
 bench = false
+
+[lib]
+test = false
+bench = false
+
+[[bin]]
+name = "ps_aarch64"
+path = "src/ps.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "ip_aarch64"
+path = "src/ip.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "about_aarch64"
+path = "src/about.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "ls_aarch64"
+path = "src/ls.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "cat_aarch64"
+path = "src/cat.rs"
+test = false
+bench = false

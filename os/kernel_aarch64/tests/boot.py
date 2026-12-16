@@ -109,7 +109,7 @@ def check_boot(vm, source, heap):
             assert int(last_tick) == tick - 2 + index
 
     assert "run NAME" in exchange(vm, b"helx\x7fp\r\n")
-    assert exchange(vm, b"ls\n") == "ls\nhello\nuptime\n"
+    assert exchange(vm, b"ls\n") == "ls\nhello\nuptime\nps\nip\nabout\nls\ncat\n"
     assert exchange(vm, b"ls /\r") == "ls /\nbin/\netc/\ntmp/\n"
     assert exchange(vm, b"ls etc/\r") == "ls etc/\nmotd\n"
     motd = (Path(__file__).parents[1] / "initrd/etc/motd").read_text()
@@ -137,6 +137,11 @@ def check_boot(vm, source, heap):
     assert "EL0 process 8 exited" in exchange(vm, b"hello\r")
     assert exchange(vm,b"run hello private message\r").endswith("exited\nprivate message\n")
     assert "private message" not in exchange(vm,b"hello\r")
+    assert "Processes: 2" in exchange(vm,b"run about\r")
+    assert "    ps\n" in exchange(vm,b"run ps\r")
+    assert "GENET unavailable" in exchange(vm,b"run ip\r")
+    assert "motd\n" in exchange(vm,b"run ls /etc\r")
+    assert "Welcome to D3OS" in exchange(vm,b"run cat /etc/motd\r")
 
 
 def test(check, *args, console=subprocess.PIPE):
