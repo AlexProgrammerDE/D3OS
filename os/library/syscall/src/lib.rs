@@ -82,6 +82,10 @@ pub enum SystemCall {
     #[cfg(all(target_arch = "aarch64", target_os = "none"))]
     Gpio,
     #[cfg(all(target_arch = "aarch64", target_os = "none"))]
+    NetworkTest,
+    #[cfg(all(target_arch = "aarch64", target_os = "none"))]
+    Resolve,
+    #[cfg(all(target_arch = "aarch64", target_os = "none"))]
     UsbStatus,
     #[cfg(all(target_arch = "aarch64", target_os = "none"))]
     BoardStatus,

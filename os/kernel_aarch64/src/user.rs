@@ -63,6 +63,14 @@ fn readdir(fd: usize, address: usize, len: usize) -> SyscallResult {
     Ok(1)
 }
 
+fn resolve(address: usize, length: usize) -> SyscallResult {
+    if !(1..=128).contains(&length) || !user_access(address, length, false) {
+        return Err(Errno::EINVAL);
+    }
+    let bytes = unsafe { core::slice::from_raw_parts(address as *const u8, length) };
+    crate::network::resolve(core::str::from_utf8(bytes).map_err(|_| Errno::EBADSTR)?)
+}
+
 fn execute(address: usize, length: usize) -> SyscallResult {
     if !(1..=128).contains(&length) || !user_access(address, length, false) {
         return Err(Errno::EINVAL);
@@ -151,6 +159,7 @@ extern "C" fn handle_user_sync(frame: &mut ExceptionFrame, esr: u64) -> usize {
     let [a, b, c] = [frame.x[0] as usize, frame.x[1] as usize, frame.x[2] as usize];
     let result = match frame.x[8] {
         n if n == SystemCall::TerminalReadInput as u64 => {
+            crate::network::poll();
             // Raw mode. Yield the current slice if the UART FIFO is empty.
             if c != 2 || b == 0 || !user_access(a, 1, true) {
                 Errno::EINVAL as isize
@@ -182,6 +191,8 @@ extern "C" fn handle_user_sync(frame: &mut ExceptionFrame, esr: u64) -> usize {
         n if n == SystemCall::BoardStatus as u64 => convert_syscall_result_to_ret_code(report(n, a, b)),
         n if n == SystemCall::UsbStatus as u64 => convert_syscall_result_to_ret_code(report(n, a, b)),
         n if n == SystemCall::GetIpAddresses as u64 => convert_syscall_result_to_ret_code(report(n, a, b)),
+        n if n == SystemCall::Resolve as u64 => convert_syscall_result_to_ret_code(resolve(a, b)),
+        n if n == SystemCall::NetworkTest as u64 => convert_syscall_result_to_ret_code(crate::network::loopback()),
         n if n == SystemCall::Gpio as u64 => convert_syscall_result_to_ret_code(crate::bcm2711::header(a, b)),
         n if n == SystemCall::ProcessId as u64 => process_id(a),
         n if n == SystemCall::GetSystemTime as u64 => (timer::ticks() * 1000 / timer::HZ) as isize,

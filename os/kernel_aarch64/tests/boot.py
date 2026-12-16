@@ -85,6 +85,7 @@ def check_boot(vm, source, heap):
     assert "xHCI unavailable" in exchange(vm, b"usb\r")
     assert "No such file" in exchange(vm, b"ls /usb\r")
     assert "GENET unavailable" in exchange(vm, b"ip\r")
+    assert "TCP loopback passed" in exchange(vm,b"nettest\r")
     previous = 0
     previous_runs = [0, 0]
     for _ in range(3):

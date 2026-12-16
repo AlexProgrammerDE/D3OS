@@ -12,7 +12,23 @@ struct Pool([u8; DMA_BYTES]);
 #[unsafe(link_section = ".dma")]
 static mut POOL: Pool = Pool([0; DMA_BYTES]);
 
+use alloc::vec::Vec;
+use smoltcp::{
+    iface::{Config, Interface, PollIngressSingleResult, SocketHandle, SocketSet},
+    socket::{dhcpv4, dns, tcp},
+    time::Instant,
+    wire::{DnsQueryType, EthernetAddress, IpAddress, IpCidr},
+};
+use syscall::return_vals::{Errno, SyscallResult};
+
 struct Network {
+    iface: Interface,
+    sockets: SocketSet<'static>,
+    dhcp: SocketHandle,
+    dns: SocketHandle,
+    query: Option<dns::QueryHandle>,
+    result: String,
+    linked: bool,
     eth: Genet,
     mac: MacAddr,
 }
@@ -31,7 +47,24 @@ pub fn init() {
     let Ok(eth) = (unsafe { Genet::new(pac::GENET::steal(), mac, (&raw mut POOL.0).cast()) }) else {
         return;
     };
-    *NET.lock() = Some(Network { eth, mac });
+    let mut eth = eth;
+    let mut config = Config::new(EthernetAddress(mac.0).into());
+    config.random_seed = bcm2711_hal::arch_timer::now().ticks();
+    let iface = Interface::new(config, &mut eth, Instant::from_millis(0));
+    let mut sockets = SocketSet::new(Vec::new());
+    let dhcp = sockets.add(dhcpv4::Socket::new());
+    let dns = sockets.add(dns::Socket::new(&[], Vec::new()));
+    *NET.lock() = Some(Network {
+        eth,
+        mac,
+        iface,
+        sockets,
+        dhcp,
+        dns,
+        query: None,
+        result: String::new(),
+        linked: false,
+    });
 }
 
 pub fn status() -> String {
@@ -44,5 +77,116 @@ pub fn status() -> String {
     } else {
         text.push_str("Link down\n");
     }
+    for address in net.iface.ip_addrs() {
+        let _ = writeln!(text, "Address: {address}");
+    }
+    text.push_str(&net.result);
     text
+}
+
+pub fn resolve(name: &str) -> SyscallResult {
+    let mut lock = NET.lock();
+    let net = lock.as_mut().ok_or(Errno::ENOTSUP)?;
+    if net.query.is_some() || net.iface.ip_addrs().is_empty() {
+        return Err(Errno::EBUSY);
+    }
+    let dns = net.sockets.get_mut::<dns::Socket>(net.dns);
+    net.query = Some(dns.start_query(net.iface.context(), name, DnsQueryType::A).map_err(|_| Errno::EINVAL)?);
+    net.result = "DNS pending\n".into();
+    Ok(0)
+}
+
+// Run with IRQs masked during console input. Bound the work per syscall
+// so continuous ingress cannot keep the scheduler off the CPU.
+pub fn poll() {
+    let mut lock = NET.lock();
+    let Some(net) = lock.as_mut() else { return };
+    let linked = net.eth.poll_link().is_some();
+    if linked != net.linked {
+        net.linked = linked;
+        net.sockets.get_mut::<dhcpv4::Socket>(net.dhcp).reset();
+    }
+    let now = Instant::from_millis((crate::timer::ticks() * 1000 / crate::timer::HZ) as i64);
+    if linked {
+        net.iface.poll_maintenance(now);
+        for _ in 0..8 {
+            if matches!(
+                net.iface.poll_ingress_single(now, &mut net.eth, &mut net.sockets),
+                PollIngressSingleResult::None
+            ) {
+                break;
+            }
+        }
+        net.iface.poll_egress(now, &mut net.eth, &mut net.sockets);
+    }
+    if let Some(event) = net.sockets.get_mut::<dhcpv4::Socket>(net.dhcp).poll() {
+        let mut servers = Vec::new();
+        net.iface.update_ip_addrs(|ips| ips.clear());
+        net.iface.routes_mut().remove_default_ipv4_route();
+        if let dhcpv4::Event::Configured(config) = event {
+            net.iface.update_ip_addrs(|ips| {
+                let _ = ips.push(IpCidr::Ipv4(config.address));
+            });
+            if let Some(router) = config.router {
+                let _ = net.iface.routes_mut().add_default_ipv4_route(router);
+            }
+            servers.extend(config.dns_servers.iter().copied().map(IpAddress::Ipv4));
+        }
+        let dns = net.sockets.get_mut::<dns::Socket>(net.dns);
+        if let Some(query) = net.query.take() {
+            dns.cancel_query(query);
+        }
+        net.result.clear();
+        dns.update_servers(&servers);
+    }
+    if let Some(query) = net.query {
+        match net.sockets.get_mut::<dns::Socket>(net.dns).get_query_result(query) {
+            Err(dns::GetQueryResultError::Pending) => return,
+            Err(_) => net.result = "DNS failed\n".into(),
+            Ok(addresses) => {
+                net.result.clear();
+                for address in addresses {
+                    let _ = writeln!(net.result, "DNS: {address}");
+                }
+            }
+        }
+        net.query = None;
+    }
+}
+
+fn socket() -> tcp::Socket<'static> {
+    let buffer = || tcp::SocketBuffer::new(alloc::vec![0; 1024]);
+    tcp::Socket::new(buffer(), buffer())
+}
+
+/// Exercise the complete TCP path without changing the physical interface.
+pub fn loopback() -> SyscallResult {
+    use smoltcp::phy::{Loopback, Medium};
+    let mut device = Loopback::new(Medium::Ethernet);
+    let config = Config::new(EthernetAddress([2, 0, 0, 0, 0, 1]).into());
+    let mut iface = Interface::new(config, &mut device, Instant::from_millis(0));
+    let ip = IpAddress::v4(127, 0, 0, 1);
+    iface.update_ip_addrs(|ips| ips.push(IpCidr::new(ip, 8)).unwrap());
+    let mut sockets = SocketSet::new(Vec::new());
+    let listener = sockets.add(socket());
+    let client = sockets.add(socket());
+    sockets.get_mut::<tcp::Socket>(listener).listen(8000).map_err(|_| Errno::EINVAL)?;
+    sockets
+        .get_mut::<tcp::Socket>(client)
+        .connect(iface.context(), (ip, 8000), 49152)
+        .map_err(|_| Errno::EINVAL)?;
+    let mut sent = false;
+    for step in 0..32 {
+        iface.poll(Instant::from_millis(step * 50), &mut device, &mut sockets);
+        let tx = sockets.get_mut::<tcp::Socket>(client);
+        if !sent && tx.can_send() {
+            sent = tx.send_slice(b"D3OS").ok() == Some(4);
+        }
+        let rx = sockets.get_mut::<tcp::Socket>(listener);
+        let mut data = [0; 4];
+        if rx.can_recv() && rx.recv_slice(&mut data).ok() == Some(4) && &data == b"D3OS" {
+            return Ok(0);
+        }
+    }
+    Err(Errno::ECONNRESET)
 }

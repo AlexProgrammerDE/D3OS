@@ -212,6 +212,14 @@ fn execute(uart: &mut Console, command: &str) {
         }
         return;
     }
+    if verb == "dns" {
+        if syscall(Resolve, &[args.as_ptr() as usize, args.len()]).is_ok() {
+            let _ = writeln!(uart, "Use ip to read the DNS result");
+        } else {
+            let _ = writeln!(uart, "Cannot start DNS query");
+        }
+        return;
+    }
     if verb == "gpio" {
         let mut words = args.split_whitespace();
         let pin = words.next().and_then(|s| s.parse::<usize>().ok());
@@ -244,7 +252,7 @@ fn execute(uart: &mut Console, command: &str) {
         "help" => {
             let _ = writeln!(
                 uart,
-                "help  ip  usb  board  gpio PIN [in|low|high]  ls [DIR]  cat FILE  ps  threads  echo TEXT  run NAME  exit"
+                "help  nettest  dns NAME  ip  usb  board  gpio PIN [in|low|high]  ls [DIR]  cat FILE  ps  threads  echo TEXT  run NAME  exit"
             );
             let _ = writeln!(uart, "mkdir DIR  touch FILE  write FILE TEXT  seek FILE OFFSET [TEXT]  rm PATH");
             let _ = writeln!(uart, "Use /tmp for temporary files and /sd for a mounted FAT32 volume.");
@@ -253,6 +261,10 @@ fn execute(uart: &mut Console, command: &str) {
         "board" => report(uart, BoardStatus),
         "usb" => report(uart, UsbStatus),
         "ip" => report(uart, GetIpAddresses),
+        "nettest" => {
+            let result = if syscall(NetworkTest, &[]).is_ok() { "passed" } else { "failed" };
+            let _ = writeln!(uart, "TCP loopback {result}");
+        }
         "threads" => report(uart, WorkerStatus),
         "ps" => report(uart, ProcessStatus),
         "exit" => {
