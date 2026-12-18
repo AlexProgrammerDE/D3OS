@@ -58,6 +58,9 @@ extern "C" fn kernel_main(boot_data: usize) -> ! {
     }
     let _ = writeln!(uart, "Kernel heap at {heap:#x}");
 
+    if map.checkip {
+        network::checkip::run(&mut uart);
+    }
     if map.genet {
         network::init();
         let _ = write!(uart, "{}", network::status());

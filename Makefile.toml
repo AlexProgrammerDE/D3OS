@@ -202,6 +202,16 @@ args = [
     "-serial", "stdio",
 ]
 
+[tasks.qemu-rpi4-checkip]
+dependencies = [ "image-rpi4" ]
+command = "python3"
+args = [ "-B", "os/kernel_aarch64/tests/checkip.py", "${AARCH64_KERNEL_IMAGE}", "${AARCH64_INITRD}" ]
+
+[tasks.qemu-rpi4-checkip-window]
+dependencies = [ "image-rpi4" ]
+command = "python3"
+args = [ "-B", "os/kernel_aarch64/tests/checkip.py", "${AARCH64_KERNEL_IMAGE}", "${AARCH64_INITRD}", "--window" ]
+
 [tasks.qemu-rpi4-sd]
 dependencies = [ "image-rpi4" ]
 script = '''

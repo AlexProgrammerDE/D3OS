@@ -8,6 +8,7 @@ pub const BLOCK: usize = 512 * PAGE;
 pub const BLOCKS: usize = 512;
 
 pub struct MemoryMap {
+    pub checkip: bool,
     pub pi4b: bool,
     pub spin_table: bool,
     pub pcie: bool,
@@ -69,6 +70,7 @@ impl MemoryMap {
     pub unsafe fn read(addr: usize) -> Self {
         assert!(addr != 0 && addr.is_multiple_of(4), "Missing or misaligned boot data");
         let mut map = Self {
+            checkip: false,
             pi4b: false,
             spin_table: true, // QEMU ATAG boot uses the Pi spin table.
             pcie: false,
@@ -101,6 +103,10 @@ impl MemoryMap {
                     break;
                 }
                 assert!(words >= 2 && offset + words <= PAGE / 4, "Invalid ATAG length");
+                if kind == 0x5441_0009 {
+                    let args = unsafe { core::slice::from_raw_parts(tag.add(2).cast::<u8>(), (words - 2) * 4) };
+                    map.checkip = args.split(|&b| b == 0).next() == Some(b"d3os.checkip");
+                }
                 if kind == 0x5441_0002 {
                     assert_eq!(words, 4);
                     map.add_ram(unsafe { tag.add(3).read() } as usize, unsafe { tag.add(2).read() } as usize);

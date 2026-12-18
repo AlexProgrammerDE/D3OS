@@ -37,3 +37,7 @@ members = [
 
 # [profile.release]
 # debug = true
+
+# Keep the Pi debug kernel inside its initial 2 MiB mapping.
+[profile.dev.package.bcm2711-hal]
+opt-level = 2

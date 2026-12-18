@@ -1,4 +1,5 @@
 //! BCM2711 GENET with a dedicated uncached descriptor buffer pool.
+pub mod checkip;
 use alloc::string::String;
 use bcm2711_hal::{
     ethernet::{DMA_BYTES, Genet, MacAddr},

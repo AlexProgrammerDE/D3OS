@@ -67,6 +67,16 @@ To build it and run it in QEMU, install `qemu-system-aarch64` (on Debian/Ubuntu:
 cargo make --no-workspace qemu-rpi4
 ```
 
+To test Internet access, run this separate demo with Python 3 and QEMU with the `socket` and `user` network backends.
+
+```bash
+cargo make --no-workspace qemu-rpi4-checkip
+```
+
+D3OS gets a DHCP lease, resolves `checkip.amazonaws.com`, and sends an unencrypted HTTP request over TCP port 80. The demo prints your public IPv4 address and exits when the shell starts. To keep the QEMU window open, run `cargo make --no-workspace qemu-rpi4-checkip-window` instead. A normal boot skips this request.
+
+QEMU connects the emulated mini UART to its network hub. The warning `hub 0 with no nics` is expected. This test bypasses the physical GENET driver.
+
 Wait for the `d3os> ` prompt before you type. Use `help` to list commands and `threads` to check the timer and both worker counters. Type `hello` or `run uptime` to start a program. The prompt returns when the program exits or faults. Use `ps` to see the active user processes. Use `exit` to close the shell. The kernel starts a new shell with a new process ID.
 
 Use `board` to read the board revision and firmware details. Use `cores` to run a prime count across the available CPUs. The secondary cores run kernel jobs. User processes stay on CPU 0.
